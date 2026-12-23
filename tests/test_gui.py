@@ -358,3 +358,10 @@ def test_remote_cannot_authorize_a_power_lease(app):
         with pytest.raises(ValueError, match="menu bar"):
             app.remote(command)
     assert not app._is_active()
+    app._hold_for(60)()
+    assert "Checking power settings" in app.remote("status")
+    with pytest.raises(ValueError, match="menu bar"):
+        app.remote("stop")
+    assert app._is_active()
+    app._stop()
+    assert not app._is_active()

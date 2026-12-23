@@ -67,8 +67,8 @@ release with the installed version. Wakivo never downloads an installer.
 ### Experimental closed-lid sessions on macOS
 
 All lid and power options start off. Ordinary idle holds need no setup.
-When the settings require privileged power changes, start the session in
-the menu app. The CLI can still inspect and stop it.
+When the settings require privileged power changes, use the menu app to
+start, extend or stop sessions. The CLI can only show status.
 
 **Keep the Mac ventilated and out of bags.** Preventing sleep changes a
 system-wide setting that can survive a crash. Test a short session at your

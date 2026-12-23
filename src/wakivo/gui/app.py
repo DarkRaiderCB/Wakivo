@@ -159,8 +159,8 @@ class TrayApp:
         self._refresh()
 
     def remote(self, line):
-        if scope(self.policy) and line.split()[:1] in (["start"], ["extend"]):
-            raise ValueError("Start or change protected sessions from the menu bar")
+        if scope(self.policy) and line.split() != ["status"]:
+            raise ValueError("Manage protected sessions from the menu bar")
         match line.split():
             case ["status"]:
                 pass

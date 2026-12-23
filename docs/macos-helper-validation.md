@@ -66,11 +66,35 @@ pins the installing account and registers a separate system launchd job.
 It never runs Python as root. A wheel update cannot replace this job. Remove
 the idle helper and review a new kit for each upgrade.
 
-For a **disposable evaluation machine only**, after building and inspecting
-the kit as described in the README, an administrator can install it with
-`sudo /bin/sh ./wakivo-kit/install.sh install`. Stop all sessions and confirm
-restoration before running `sudo /bin/sh ./wakivo-kit/install.sh remove`.
-The removal script refuses to discard a pending journal.
+On a **disposable evaluation machine only**, retain the digest printed by
+the trusted build separately from the kit. Set `approved` to that saved
+digest. Never recalculate it from the kit at installation time. Capture
+the bootstrap from a separately trusted checkout and review the captured
+text before authorizing it.
+
+```sh
+bootstrap=$(cat scripts/macos-trust/stage.sh)
+printf '%s\n' "$bootstrap"
+```
+
+The bootstrap copies both binaries and the installer into a root-only
+directory. It verifies those copies against the approved digest before
+running the installer. Run only the reviewed text.
+
+```sh
+sudo /bin/sh -c "$bootstrap" stage "$PWD/wakivo-kit" "$approved"
+```
+
+Stop sessions and confirm restoration before removal. Use the installed
+root-owned copy with
+`sudo /bin/sh /Library/PrivilegedHelperTools/io.wakivo.power/remove.sh remove`.
+Removal refuses to discard a pending journal.
+
+CI checks changed kits, rollback on registration and health check failures,
+and removal with pending recovery. The simulated tests interrupt a change
+between writes and hold a worker past the approval deadline. The watchdog
+can revoke approval while a command runs. Restoration still depends on the
+command exiting and the system accepting the original settings.
 
 The runner does not test a reboot, the interactive approval dialog, actual
 `pmset` writes, physical lid events or battery and temperature transitions.

@@ -203,6 +203,30 @@ def disconnected_profile(folder):
     check("retried disconnected profile", not (BASE / "pending.json").exists())
 
 
+def interrupted_transaction():
+    marker = BASE / "delay"
+    baseline = len(trace())
+    sudo("/usr/bin/touch", marker)
+    try:
+        with subprocess.Popen(client("lease", "3", "60", "3"), stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as proc:
+            deadline = time.monotonic() + 4
+            while "delay" not in trace()[baseline:]:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Missing pre-commit pause")
+                time.sleep(0.1)
+            wait_for_state(dict(dict.fromkeys(INITIAL, 1), sleep=0), timeout=1)
+            check("partial change journaled", (BASE / "pending.json").exists())
+            sudo(CTL, "kill", "SIGKILL", DOMAIN)
+            proc.communicate(timeout=15)
+            check("interrupted request rejected", proc.returncode != 0)
+        wait_for_state(INITIAL)
+        expect(0, "status")
+        check("mid-transaction crash recovered", not (BASE / "pending.json").exists())
+    finally:
+        sudo("/bin/rm", "-f", marker)
+
+
 def slow_transaction():
     # Hold the worker across a short deadline. The watchdog must still revoke
     # the lease and serve status before the worker returns.
@@ -289,9 +313,11 @@ def production_status(folder):
         if original.count(line) != 1:
             raise RuntimeError("Installer fixture out of date")
         try:
-            script.write_text(original.replace(line, "\n        exit 71\n"))
+            script.write_text(original.replace(line, "\n        echo fixture-reached\n        exit 71\n"))
             failed = stage(approved_hash(kit))
-            check(f"verified rollback at {phase}", failed.returncode == 1 and absent())
+            check(f"verified rollback at {phase}",
+                  "fixture-reached" in failed.stdout.splitlines() and
+                  failed.returncode == 1 and absent())
         finally:
             script.write_text(original)
 
@@ -353,6 +379,7 @@ def main(folder):
         try:
             exercise()
             slow_transaction()
+            interrupted_transaction()
             journal_failures(folder)
             manual_change(folder)
             disconnected_profile(folder)

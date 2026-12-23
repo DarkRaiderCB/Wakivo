@@ -101,6 +101,7 @@ class Lease:
             if result != 0:
                 raise OSError("Power restoration unconfirmed")
             # Older installed clients close stdout without a release marker.
-            return child.stdout.readline(16) == b"native-release\n"
+            # One heartbeat reply may be unread if the session changed mid-refresh.
+            return child.stdout.read(32).endswith(b"native-release\n")
         finally:
             child.stdout.close()

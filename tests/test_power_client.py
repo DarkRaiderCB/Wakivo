@@ -113,7 +113,9 @@ def test_stalled_client_is_reaped():
     assert child.killed and lease.child is None
 
 
-@pytest.mark.parametrize("marker, expected", [(b"native-release\n", []), (b"", ["sleep"])])
+@pytest.mark.parametrize("marker, expected", [
+    (b"native-release\n", []), (b"ready\nnative-release\n", []), (b"", ["sleep"])
+])
 def test_single_sleep_decision_for_new_and_legacy_helpers(marker, expected, monkeypatch):
     from wakivo.gui import recovery
     monitor = recovery.Monitor(SimpleNamespace(_is_active=lambda: False))

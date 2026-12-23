@@ -155,12 +155,10 @@ typedef BOOL (*SleepRequest)(int lock, BOOL recoveryComplete);
 static BOOL update(unsigned mode, int lock, SleepRequest afterRestore) {
     NSMutableDictionary *original = [loadState(@JOURNAL) mutableCopy];
     if (!original) return NO;
-    if (!mode && !original.count)
-        return unlink(JOURNAL) == 0 || errno == ENOENT;
     NSNumber *pending = original[@"sleepDue"];
     if (pending && (mode || original[@"sleep"] || !validSleepTime(pending))) return NO;
     if (pending && !afterRestore) [original removeObjectForKey:@"sleepDue"];
-    if (!original.count) return unlink(JOURNAL) == 0 || errno == ENOENT;
+    if (!mode && !original.count) return unlink(JOURNAL) == 0 || errno == ENOENT;
     if (mode && (!inTime() || !safeToContinue())) return NO;
     NSDictionary *state = readSettings();
     if (!state || !state[@"sleep"]) return NO;

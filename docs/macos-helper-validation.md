@@ -58,6 +58,13 @@ the Mac is open, an external display is online or a reading is unavailable.
 It also skips it for a mode change within a running session. The standalone
 emergency tool never requests sleep.
 
+The root journal records a pending sleep decision as `sleepDue` when
+the helper verifies that it restored the sleep override. The helper
+returns status 23 while recovery is incomplete. A failed sleep command
+leaves the decision pending across daemon restarts. The decision expires
+after 60 seconds to avoid an unexpected sleep much later. Power settings
+remain in the journal until restored or superseded by a manual change.
+
 The simulated daemon records sleep decisions for normal release, lost
 clients, timeouts and daemon restarts. The live CI build cannot issue
 `sleepnow`. A physical test must still confirm that the system daemon can

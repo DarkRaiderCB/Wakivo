@@ -83,6 +83,7 @@ administrator access. Neither the wheel nor the launcher installs it.
 
 The optional helper changes system sleep and Low Power Mode. A separate
 native client asks for confirmation each time it requests a new session.
+Replacing a protected timer starts a new session and requires fresh approval.
 The approval covers the displayed settings for at most four hours. Longer
 timers and open-ended sessions still have this limit. Stop and start a new
 session if you need more time. Wakivo adds no sudoers rule.
@@ -126,6 +127,11 @@ The system helper restores settings when its client disconnects, stops
 checking in for 12 seconds or reaches the approved deadline. It retries
 incomplete restores after restart. It keeps a separate root-owned journal
 in `/Library/PrivilegedHelperTools/io.wakivo.power/pending.json`.
+If a power profile is missing or macOS rejects a sleep request, the helper
+keeps the sleep decision for up to one minute after restoring the sleep
+override. It rechecks the lid, displays and console user before retrying.
+Restoring power settings can continue beyond that minute. If Wakivo warns
+that sleep is unconfirmed, check the Mac before putting it in a bag.
 
 For user-level changes such as muting audio, Wakivo registers
 `~/Library/LaunchAgents/io.wakivo.recovery.plist`. This agent retries
@@ -169,6 +175,8 @@ wakivo-gui --install
 
 To remove the app, run `wakivo-gui --uninstall` first. If it reports
 pending recovery, keep the tool installed until restoration finishes.
+If Wakivo cannot confirm the agent has unloaded, it keeps the agent file.
+Retry removal from the logged-in account before removing the Python tool.
 After the launcher and recovery agent are gone, run `uv tool uninstall wakivo`.
 This keeps your preferences. For a CLI-only installation, only the
 `uv tool` commands apply.

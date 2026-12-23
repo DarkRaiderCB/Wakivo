@@ -213,6 +213,8 @@ def journal_failures(folder):
     journal = BASE / "pending.json"
     fixture = folder / "journal"
     for kind, payload in (("truncated", "{"), ("wrong shape", "[]"),
+                          ("invalid sleep timestamp", '{"sleepDue":true}'),
+                          ("conflicting sleep state", '{"sleepDue":1,"sleep":0}'),
                           ("unknown field", '{"unknown":0}'), ("out of range", '{"sleep":7}')):
         sudo(CTL, "bootout", DOMAIN)
         fixture.write_text(payload)
@@ -294,6 +296,13 @@ def failed_sleep(folder):
         check_requests("cancel after lid opens" if reopen else "retry after failure", 9)
         check("sleep journal cleared", not journal.exists())
     hardware(folder)
+    sudo(CTL, "bootout", DOMAIN)
+    fixture = folder / "expired-sleep.json"
+    fixture.write_text(json.dumps({"sleepDue": int(time.time()) - 120}))
+    install(fixture, journal, "600")
+    sudo(CTL, "bootstrap", "system", PLIST)
+    check_requests("stale sleep request discarded", 9)
+    check("expired request cleared", not journal.exists())
 
 
 def interrupted_transaction():

@@ -1,0 +1,25 @@
+name: macOS helper validation
+on:
+  push:
+    branches: [codex/macos-helper-validation]
+permissions:
+  contents: read
+jobs:
+  helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Exercise system helper with simulated power settings
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --no-project --python 3.13 scripts/macos-trust/runner.py

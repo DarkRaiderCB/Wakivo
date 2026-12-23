@@ -1,0 +1,158 @@
+// Included only by the daemon. No command, filename or original setting is supplied by a client.
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <spawn.h>
+
+static NSDictionary *loadState(NSString *path) {
+    NSError *error = nil;
+    NSData *bytes = [NSData dataWithContentsOfFile:path options:0 error:&error];
+    if (!bytes) return error.code == NSFileReadNoSuchFileError ? @{} : nil;
+    id state = [NSJSONSerialization JSONObjectWithData:bytes options:0 error:NULL];
+    return [state isKindOfClass:NSDictionary.class] ? state : nil;
+}
+
+static BOOL saveState(NSDictionary *state, NSString *path) {
+    NSData *bytes = [NSJSONSerialization dataWithJSONObject:state options:0 error:NULL];
+    return bytes && [bytes writeToFile:path options:NSDataWritingAtomic error:NULL];
+}
+
+static BOOL valid(NSString *key, NSNumber *value) {
+    if (![value isKindOfClass:NSNumber.class]) return NO;
+    if (![@[@"sleep", @"b.lowpowermode", @"c.lowpowermode",
+            @"b.powermode", @"c.powermode"] containsObject:key]) return NO;
+    return [value isEqual:@0] || [value isEqual:@1] ||
+           ([value isEqual:@2] && [key hasSuffix:@".powermode"]);
+}
+
+#ifdef WAKIVO_TEST
+static BOOL safeToContinue(void) { return YES; }
+static NSDictionary *readSettings(void) { return loadState(@FAKE); }
+static BOOL setValue(NSString *key, NSNumber *value, int lock) {
+    NSMutableDictionary *state = [readSettings() mutableCopy];
+    if (!state || !valid(key, value)) return NO;
+    state[key] = value;
+    return saveState(state, @FAKE);
+}
+#else
+// The child inherits the journal lock on stdin. A daemon restart cannot race a late write.
+static NSString *pmset(NSArray<NSString *> *args, int lock) {
+    NSTask *task = [NSTask new];
+    task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/pmset"];
+    task.arguments = args;
+    task.environment = @{@"LC_ALL": @"C", @"PATH": @"/usr/bin:/bin:/usr/sbin:/sbin"};
+    task.standardInput = [[NSFileHandle alloc] initWithFileDescriptor:lock closeOnDealloc:NO];
+    NSPipe *pipe = [NSPipe pipe];
+    task.standardOutput = pipe;
+    task.standardError = NSFileHandle.fileHandleWithNullDevice;
+    if (![task launchAndReturnError:nil]) return nil;
+    for (int n = 0; n < 100 && task.running; n++) usleep(50000);
+    if (task.running) {
+        [task terminate];
+        if (task.running) kill(task.processIdentifier, SIGKILL);
+        [task waitUntilExit];
+        return nil;
+    }
+    if (task.terminationStatus) return nil;
+    return [[NSString alloc] initWithData:pipe.fileHandleForReading.readDataToEndOfFile
+                                encoding:NSUTF8StringEncoding];
+}
+
+static int currentLock;
+static NSDictionary *readSettings(void) {
+    NSString *summary = pmset(@[@"-g"], currentLock);
+    NSString *custom = pmset(@[@"-g", @"custom"], currentLock);
+    if (!summary || !custom) return nil;
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSString *source = nil;
+    for (NSString *line in [[summary stringByAppendingFormat:@"\n%@", custom]
+                            componentsSeparatedByString:@"\n"]) {
+        if ([line hasSuffix:@":"]) {
+            source = [line isEqual:@"Battery Power:"] ? @"b" :
+                     [line isEqual:@"AC Power:"] ? @"c" : nil;
+            continue;
+        }
+        NSScanner *scan = [NSScanner scannerWithString:line];
+        NSString *name;
+        NSInteger level;
+        if (![scan scanUpToCharactersFromSet:NSCharacterSet.whitespaceCharacterSet intoString:&name]
+            || ![scan scanInteger:&level]) continue;
+        NSString *key = [name isEqual:@"SleepDisabled"] ? @"sleep" :
+            [source stringByAppendingFormat:@".%@", name];
+        if (key && valid(key, @(level))) result[key] = @(level);
+    }
+    return result[@"sleep"] ? result : nil;
+}
+
+static BOOL setValue(NSString *key, NSNumber *value, int lock) {
+    if (!valid(key, value)) return NO;
+    NSArray *args = [key isEqual:@"sleep"] ? @[@"-a", @"disablesleep", value.stringValue] :
+        @[[@"-" stringByAppendingString:[key substringToIndex:1]],
+          [key substringFromIndex:2], value.stringValue];
+    return pmset(args, lock) != nil;
+}
+
+#import <IOKit/ps/IOPowerSources.h>
+#import <IOKit/ps/IOPSKeys.h>
+static BOOL safeToContinue(void) {
+    if (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateCritical) return NO;
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    if (!info) return NO;
+    NSArray *sources = CFBridgingRelease(IOPSCopyPowerSourcesList(info));
+    BOOL ok = sources != nil;
+    for (id item in sources) {
+        NSDictionary *s = (__bridge NSDictionary *)IOPSGetPowerSourceDescription(info, (__bridge CFTypeRef)item);
+        if (!s || ([s[@kIOPSPowerSourceStateKey] isEqual:@kIOPSBatteryPowerValue] &&
+                   [s[@kIOPSCurrentCapacityKey] intValue] < 10)) ok = NO;
+    }
+    CFRelease(info);
+    return ok;
+}
+#endif
+
+static BOOL update(unsigned mode, int lock) {
+    NSMutableDictionary *original = [loadState(@JOURNAL) mutableCopy];
+    if (!original) return NO;
+    if (!mode && !original.count) return YES;
+    if (mode && !safeToContinue()) return NO;
+    NSDictionary *state = readSettings();
+    if (!state || !state[@"sleep"]) return NO;
+    if ((mode & Eco) && state.count < 2) return NO;
+    NSMutableArray *keys = [state.allKeys mutableCopy];
+    [keys removeObject:@"sleep"];
+    [keys addObject:@"sleep"];
+    for (NSString *key in original)
+        if (!state[key] || !valid(key, original[key])) return NO;
+    BOOL ok = YES;
+    for (NSString *key in keys) {
+        NSNumber *old = state[key];
+        if (!valid(key, old)) return NO;
+        if (mode & ([key isEqual:@"sleep"] ? Sleep : Eco)) {
+            if ([old isEqual:@1]) continue;
+            if (original[key]) return NO; // External change during our lease.
+            original[key] = old;
+            if (!saveState(original, @JOURNAL) || !setValue(key, @1, lock) ||
+                ![readSettings()[key] isEqual:@1]) return NO;
+        } else if (original[key]) {
+            if ([old isEqual:@1] && (!setValue(key, original[key], lock) ||
+                ![readSettings()[key] isEqual:original[key]])) {
+                ok = NO;
+                continue;
+            }
+            [original removeObjectForKey:key];
+            if (!saveState(original, @JOURNAL)) return NO;
+        }
+    }
+    if (!original.count && unlink(JOURNAL) && errno != ENOENT) return NO;
+    return ok;
+}
+
+static BOOL applySettings(unsigned mode) {
+    int fd = open(BASE "/lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
+    if (fd < 0) return NO;
+#ifndef WAKIVO_TEST
+    currentLock = fd;
+#endif
+    BOOL ok = !flock(fd, LOCK_EX | LOCK_NB) && update(mode, fd);
+    close(fd);
+    return ok;
+}

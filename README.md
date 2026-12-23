@@ -147,8 +147,29 @@ wakivo-gui --install       # then launch it like any other app
 wakivo-gui --uninstall
 ```
 
-On macOS this writes `~/Applications/Wakivo.app`; on Windows, a Start menu
-shortcut. Run it once and you never need a shell again.
+On macOS this writes `~/Applications/Wakivo.app`. On Windows it creates a
+Start menu shortcut.
+
+### Upgrading and removing the macOS app
+
+Stop active sessions, wait for recovery to finish and quit the menu app.
+To upgrade the GUI tool and refresh its launcher, run
+
+```sh
+uv tool upgrade wakivo
+wakivo-gui --install
+```
+
+To remove the app, run `wakivo-gui --uninstall` first. If it reports
+pending recovery, keep the tool installed until restoration finishes.
+After the launcher and recovery agent are gone, run `uv tool uninstall wakivo`.
+This keeps your preferences. For a CLI-only installation, only the
+`uv tool` commands apply.
+
+The optional [system helper](docs/macos-helper-validation.md) has its own
+upgrade and removal steps.
+
+### Launcher signing
 
 On macOS, the copied Python executable gets a verified local ad-hoc signature
 with Wakivo's own identifier. It needs no Apple developer certificate. This

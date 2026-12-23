@@ -86,7 +86,12 @@ def cycle(root):
           all((root / "kit" / item).is_file() for item in ("client", "helper", "install.sh")))
     no_helper()
     run(gui, "--install")
-    run("/usr/bin/codesign", "--verify", "--strict", app)
+    # Check the installed bytes outside the bundle. Only the interpreter is signed.
+    executable = root / "Wakivo"
+    shutil.copyfile(app / "Contents/MacOS/Wakivo", executable)
+    executable.chmod(0o755)
+    run("/usr/bin/codesign", "--verify", "--strict",
+        '-R=identifier "io.github.darkraidercb.wakivo"', executable)
     check("refreshed launcher and preserved preferences", prefs.read_text() == '{"closed": false}')
     journal = data / "pending.json"
     journal.write_text("{}")

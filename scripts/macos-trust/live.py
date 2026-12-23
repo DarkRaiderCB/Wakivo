@@ -78,6 +78,13 @@ def exercise(mode, before, after, scenario):
 
 
 def main(folder):
+    for flag in ("", "custom", "live", "cap"):
+        for privileged in (False, True):
+            args = [PMSET, "-g"] + ([flag] if flag else [])
+            result = (sudo(*args, check=False) if privileged else
+                      subprocess.run(args, capture_output=True, text=True, timeout=8))
+            fields = re.findall(r"(?im)^\s*(SleepDisabled|disablesleep|sleep|displaysleep|lowpowermode|powermode|AC Power|Battery Power)\b[ :\t=]*(\d{0,4})", result.stdout)
+            print("REPORT", flag or "summary", int(privileged), result.returncode, len(result.stdout), fields)
     original = snapshot()
     print("BASELINE", sorted(original.items()), flush=True)
     if "sleep" not in original:

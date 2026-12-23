@@ -49,6 +49,7 @@ class TrayApp:
         self.changed = threading.Event()
         self.default = 3600
         self._glass = None
+        self._panel = None
         self._managing = False
         self.policy = Policy()
         self._controller = HoldController(backend=backend, on_change=self._changed)
@@ -287,6 +288,12 @@ class TrayApp:
         if self._managing:
             self._error = "Wait for setup to finish before starting a session."
             return
+        if sys.platform == "darwin" and scope(self.policy) and not self._is_active():
+            from ..native import setup
+            if setup.status() != setup.READY:
+                self._error = "Session not started. Check Closed-Lid & Battery Saver Setup."
+                self._refresh()
+                return
         # Cleared first: starting the hold notifies, and that refresh would
         # otherwise redraw the menu still showing the previous error.
         self._error = None
@@ -381,7 +388,10 @@ class TrayApp:
                 self._shown_icon = (active, ink)
             if shown != self._shown:
                 self._shown = shown
-                self._icon.update_menu()
+                if self._panel is not None:
+                    self._panel.refresh()
+                else:
+                    self._icon.update_menu()
         except Exception:
             # A refresh failing must never take the app down, and the cache
             # must not claim a state we failed to draw.
@@ -418,6 +428,9 @@ class TrayApp:
     def _on_ready(self, icon) -> None:
         if _defer_to_main_thread(self._on_ready, icon):
             return
+        if sys.platform == "darwin" and hasattr(icon, "_status_item"):
+            from .panel import attach
+            self._panel = attach(self, icon)
         icon.visible = True
         # The NSImage does not exist until the icon is on screen, so this is
         # the first moment the template flag can be set.

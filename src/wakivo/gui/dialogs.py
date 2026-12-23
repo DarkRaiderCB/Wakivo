@@ -1,8 +1,13 @@
 """Native sheets for the menu-bar app, invoked on the main thread."""
-from Foundation import NSObject
+from concurrent.futures import ThreadPoolExecutor
+from time import monotonic
+
+import objc
+from Foundation import NSObject, NSTimer, NSRunLoop, NSRunLoopCommonModes
 from AppKit import (NSTabView, NSTabViewItem, NSAlert, NSAlertFirstButtonReturn, NSApplication, NSButton,
                     NSTextField, NSView)
 
+from ..native import setup
 from .control import duration
 from .helper import SETUP_LABEL
 from .policy import Policy
@@ -36,13 +41,73 @@ def form(fields, controls, hint="", height=None):
     return view
 
 
+PROTECTED = ("closed", "eco_lid", "eco_at", "thermal")
+
+
 class WakivoHelperAction(NSObject):
+    """Poll only while preferences are open, off the AppKit thread."""
+
+    @objc.python_method
+    def display(self, state):
+        self.state = state
+        enabled = state == setup.READY
+        for key in PROTECTED:
+            self.controls[key].setEnabled_(enabled)
+        if state == setup.ABSENT:
+            for key in PROTECTED:
+                field = self.controls[key]
+                if key == "eco_at":
+                    field.setStringValue_("")
+                else:
+                    field.setState_(0)
+        message = {
+            None: "Checking helper…",
+            setup.ABSENT: "Install the helper to unlock the dimmed settings.",
+            setup.READY: "Helper verified. All options are available.",
+            setup.PENDING: "End the session and wait for settings to be restored.",
+            setup.BUSY: "End the current session to change these options.",
+        }.get(state, "Helper unavailable. Check setup to unlock these options.")
+        for note, button in self.rows:
+            note.setStringValue_(message)
+            button.setTitle_("Install Helper…" if state == setup.ABSENT else SETUP_LABEL)
+
+    @objc.python_method
+    def check(self):
+        self.future = self.pool.submit(setup.status)
+
+    @objc.python_method
+    def poll(self, timer):
+        if self.future is not None and self.future.done():
+            self.display(self.future.result())
+            self.future = None
+            self.next_check = monotonic() + 4
+        elif self.future is None and monotonic() >= self.next_check:
+            self.check()
+
     def manage_(self, sender):
         self.callback()
+        if hasattr(self, "pool"):
+            self.display(None)
+            self.check()
+
+    @objc.python_method
+    def present(self, alert):
+        self.pool = ThreadPoolExecutor(max_workers=1)
+        self.check()
+        timer = NSTimer.timerWithTimeInterval_repeats_block_(0.15, True, self.poll)
+        NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
+        try:
+            return alert.runModal()
+        finally:
+            timer.invalidate()
+            self.pool.shutdown(wait=False, cancel_futures=True)
 
 
 def settings_tabs(fields, controls, manager=None):
-    tabs = NSTabView.alloc().initWithFrame_(((0, 0), (482, 348)))
+    tabs = NSTabView.alloc().initWithFrame_(((0, 0), (482, 384)))
+    if manager is not None:
+        manager.rows = []
+        manager.controls = controls
     groups = [
         ("◷  Timer", ("default",),
          "Enter a time like 45m or 1h 30m. Click the full-screen timer or press Esc to close it. "
@@ -60,13 +125,19 @@ def settings_tabs(fields, controls, manager=None):
     for title, keys, hint in groups:
         tab = NSTabViewItem.alloc().initWithIdentifier_(keys[0])
         tab.setLabel_(title)
-        view = form({k: fields[k] for k in keys}, controls, hint, 294)
+        view = form({k: fields[k] for k in keys}, controls, hint, 330)
         if keys[0] in ("closed", "eco_at") and manager is not None:
             button = NSButton.buttonWithTitle_target_action_(SETUP_LABEL, manager, b"manage:")
             button.setFrame_(((6, 74), (320, 32)))
             view.addSubview_(button)
+            note = NSTextField.labelWithString_("")
+            note.setFrame_(((8, 110), (430, 24)))
+            view.addSubview_(note)
+            manager.rows.append((note, button))
         tab.setView_(view)
         tabs.addTabViewItem_(tab)
+    if manager is not None:
+        manager.display(None)
     return tabs
 
 
@@ -86,6 +157,7 @@ def dialog(title, message, fields=None, manage=None):
         primary = "Save settings" if "default" in fields else "Start timer"
     alert.addButtonWithTitle_(primary)
     controls = {}
+    manager = None
     if fields:
         alert.addButtonWithTitle_("Cancel")
         if "default" in fields:
@@ -97,10 +169,16 @@ def dialog(title, message, fields=None, manage=None):
             view = form(fields, controls)
         alert.setAccessoryView_(view)
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
-    if alert.runModal() != NSAlertFirstButtonReturn:
+    result = manager.present(alert) if manager is not None else alert.runModal()
+    if result != NSAlertFirstButtonReturn:
         return None
-    return {k: bool(v.state()) if isinstance(v, NSButton) else str(v.stringValue())
-            for k, v in controls.items()}
+    values = {k: bool(v.state()) if isinstance(v, NSButton) else str(v.stringValue())
+              for k, v in controls.items()}
+    if manager is not None:
+        changed = any(values[k] != fields[k][1] for k in PROTECTED)
+        if changed and any(values[k] for k in PROTECTED) and setup.status() != setup.READY:
+            raise ValueError("The helper is no longer available. Check setup and try again.")
+    return values
 
 
 def custom():
@@ -124,7 +202,7 @@ def preferences(seconds, p, manage=None):
         "freeze": ("Pause when lid closes", p.freeze),
         "protect": ("Never pause", p.protect),
     }
-    message = "To keep your Mac awake with the lid closed or use Low Power Mode, choose Setup under Lid closed or Battery & heat."
+    message = "Closed-lid wake and Low Power Mode require the optional helper."
     values = dialog("Session settings", message, fields, manage)
     if values:
         seconds = duration(values.pop("default"))

@@ -38,7 +38,7 @@ access and leaves the optional sleep and battery helper untouched.
 ```
 ● Awake, 1h 30m left
 ──────────────────────
-Choose a timer      ▸   15m · 30m · 1h · 2h · 4h
+15m  ·  30m  ·  1h  ·  2h  ·  4h
 Keep awake until I stop
 End session
 ──────────────────────
@@ -52,6 +52,11 @@ the GUI has no picker to misunderstand. The icon is filled while a hold is
 active and outlined when it is not, so "is it on?" needs no click.
 
 ### macOS sessions
+
+Click the cup once to choose a timer and turn on **Also keep the display on**.
+The panel stays open while you change the duration, toggle the display or
+end the session. Click outside to dismiss it. Settings, setup, locking and
+the full-screen timer open separately.
 
 Select **Also keep the display on** and start a session. Choose **Show
 full-screen countdown** for a timed session. If you choose **Keep awake until
@@ -68,7 +73,7 @@ In **Session settings → Battery & heat**, leave both percentages blank to use 
 10% in closed-lid mode. With closed-lid mode off, blank disables each threshold.
 
 Choose **Keep awake for 1h** for one hour, or change the default in **Session settings**.
-**Set a custom timer…** accepts combinations such as `1d 2h 30m`. To control
+Enter a duration such as `1d 2h 30m` and click **Start custom**. To control
 the running menu app from the same macOS account, use
 
 ```sh
@@ -85,6 +90,11 @@ release on PyPI when you click it. Wakivo never downloads an installer.
 ### Experimental closed-lid sessions on macOS
 
 All lid and power options start off. Ordinary idle holds need no setup.
+The **Lid closed** and **Battery & heat** tabs verify the helper while open.
+Choose **Install Helper…** to enable closed-lid wake, automatic Low Power
+Mode and heat protection. These controls stay disabled until verification
+succeeds. You can set the battery percentage for ending a session, lock,
+mute, dim and pause apps without the helper.
 When the settings require privileged power changes, use the menu app to
 start, extend or stop sessions. The CLI can only show status.
 

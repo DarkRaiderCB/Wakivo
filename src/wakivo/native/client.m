@@ -53,8 +53,10 @@ int main(int argc, char **argv) {
         NSString *scope = allowed == Both ? @"prevent system sleep and change Low Power Mode" :
             allowed == Sleep ? @"prevent system sleep" : @"change Low Power Mode";
         alert.informativeText = [NSString stringWithFormat:
-            @"For up to %u seconds, Wakivo can %@. Keep your Mac ventilated. "
-             "If you did not start this session, cancel.", seconds, scope];
+            @"For up to %u seconds, Wakivo can %@.%@ Keep your Mac ventilated. "
+             "If you did not start this session, cancel.", seconds, scope,
+             (allowed & Sleep) ? @" When the session ends, including after a crash, Wakivo may "
+             "request sleep if the lid is closed and no external display is connected." : @""];
         [alert addButtonWithTitle:@"Cancel"];
         [alert addButtonWithTitle:@"Allow session"];
         if ([alert runModal] != NSAlertSecondButtonReturn) return 4;
@@ -72,6 +74,8 @@ int main(int argc, char **argv) {
             puts("ready");
             fflush(stdout);
         }
-        return request(helper, "stop", 0, 0, 0);
+        result = request(helper, "stop", 0, 0, 0);
+        if (!result) puts("native-release");
+        return result;
     }
 }

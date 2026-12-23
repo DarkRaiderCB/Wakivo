@@ -68,5 +68,7 @@ class Lease:
                 raise OSError("Client did not acknowledge release") from None
             if result != 0:
                 raise OSError("Power restoration unconfirmed")
+            # Older installed clients close stdout without a release marker.
+            return child.stdout.readline(16) == b"native-release\n"
         finally:
             child.stdout.close()

@@ -13,7 +13,7 @@ build() {
         source="scripts/macos-trust/protocol.m"
     fi
     /usr/bin/clang -Wall -Werror -O2 -fobjc-arc -fblocks -framework AppKit \
-        -framework Security -framework IOKit -I "$src" "$@" "$source" -o "$out/$name"
+        -framework Security -framework IOKit -framework CoreGraphics -I "$src" "$@" "$source" -o "$out/$name"
     /usr/bin/codesign -fs - --options runtime --identifier "io.wakivo.power.$name" "$out/$name"
     /usr/bin/codesign --verify --strict "$out/$name"
 }

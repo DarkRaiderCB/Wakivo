@@ -29,6 +29,7 @@ def main():
         subprocess.run([
             "/usr/bin/clang", "-O2", "-Wall", "-Werror", "-fobjc-arc", "-fblocks",
             "-framework", "AppKit", "-framework", "Security", "-framework", "IOKit",
+            "-framework", "CoreGraphics",
             str(source / f"{name}.m"), "-o", str(target),
         ], check=True, timeout=60)
         subprocess.run([

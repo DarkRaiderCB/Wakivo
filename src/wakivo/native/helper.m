@@ -24,6 +24,47 @@ static uint64_t now(void) {
 }
 
 #include "settings.h"
+#import <CoreGraphics/CoreGraphics.h>
+#import <IOKit/IOKitLib.h>
+
+// Require positive evidence for both conditions. A daemon without access to
+// display information must never infer an undocked laptop from an empty list.
+static BOOL closedUndocked(void) {
+#ifdef WAKIVO_TEST
+    NSDictionary *fixture = loadState(@BASE "/hardware.json");
+    return [fixture[@"lid"] isEqual:@"closed"] && [fixture[@"display"] isEqual:@"internal"];
+#elif defined(WAKIVO_LIVE_CI)
+    return NO;
+#else
+    struct stat console;
+    if (stat("/dev/console", &console) || console.st_uid != allowed) return NO;
+    CGDirectDisplayID displays[32];
+    uint32_t count = 0;
+    if (CGGetOnlineDisplayList(32, displays, &count) != kCGErrorSuccess ||
+        count != 1 || !CGDisplayIsBuiltin(displays[0])) return NO;
+    io_service_t root = IOServiceGetMatchingService(kIOMainPortDefault,
+                                                   IOServiceMatching("IOPMrootDomain"));
+    if (!root) return NO;
+    CFTypeRef lid = IORegistryEntryCreateCFProperty(root, CFSTR("AppleClamshellState"),
+                                                   kCFAllocatorDefault, 0);
+    IOObjectRelease(root);
+    BOOL closed = lid == kCFBooleanTrue;
+    if (lid) CFRelease(lid);
+    return closed;
+#endif
+}
+
+// Only terminal recovery reaches here. The journal lock and the recovering
+// gate exclude another lease until the decision and request are complete.
+static void sleepAfterRestore(int lock) {
+    if (!closedUndocked() || ![readSettings()[@"sleep"] isEqual:@0] || !closedUndocked()) return;
+#ifdef WAKIVO_TEST
+    TRACE("sleepnow");
+#elif !defined(WAKIVO_LIVE_CI)
+    if (!pmset(@[@"sleepnow"], lock))
+        NSLog(@"Wakivo: sleep request was not confirmed");
+#endif
+}
 
 static BOOL approved(xpc_object_t message) {
     SecCodeRef code = NULL;
@@ -53,7 +94,7 @@ static void finish(Reply done) {
     restoring = YES;
     dispatch_async(worker, ^{
         @autoreleasepool {
-            BOOL restored = applySettings(0);
+            BOOL restored = transaction(0, sleepAfterRestore);
             dispatch_async(dispatch_get_main_queue(), ^{
                 restoring = NO;
                 recovering = !restored;
@@ -162,7 +203,7 @@ int main(int argc, char **argv) {
         TRACE("starting");
         worker = dispatch_queue_create(SERVICE ".settings", DISPATCH_QUEUE_SERIAL);
         // Gate the first request on recovery, before publishing the listener.
-        dispatch_sync(worker, ^{ recovering = !applySettings(0); });
+        dispatch_sync(worker, ^{ recovering = !transaction(0, sleepAfterRestore); });
         dispatch_queue_t queue = dispatch_get_main_queue();
         listener = xpc_connection_create_mach_service(
             SERVICE, queue, XPC_CONNECTION_MACH_SERVICE_LISTENER);

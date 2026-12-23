@@ -107,8 +107,8 @@ class Monitor:
             self.restore_user_settings()
         finally:
             owned, self.owned_sleep = self.owned_sleep, False
-            self.lease.close()
-            if owned and not self.app._is_active() and mac.setting("sleep") == 0:
+            native_release = self.lease.close()
+            if owned and not native_release and not self.app._is_active() and mac.setting("sleep") == 0:
                 mac.sleep_if_closed()
 
     def restore_user_settings(self):

@@ -68,3 +68,18 @@ def test_stalled_client_is_reaped():
     with pytest.raises(OSError):
         lease.close()
     assert child.killed and lease.child is None
+
+
+@pytest.mark.parametrize("marker, expected", [(b"native-release\n", []), (b"", ["sleep"])])
+def test_single_sleep_decision_for_new_and_legacy_helpers(marker, expected, monkeypatch):
+    from wakivo.gui import recovery
+    monitor = recovery.Monitor(SimpleNamespace(_is_active=lambda: False))
+    monkeypatch.setattr(monitor, "restore_user_settings", lambda: None)
+    monitor.owned_sleep = True
+    monitor.lease.child = Child(marker)
+    calls = []
+    monkeypatch.setattr(recovery.mac, "setting", lambda key: 0)
+    monkeypatch.setattr(recovery.mac, "sleep_if_closed", lambda: calls.append("sleep"))
+    monitor.restore()
+    monitor.restore()
+    assert calls == expected

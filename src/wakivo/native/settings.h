@@ -143,7 +143,7 @@ static BOOL safeToContinue(void) {
 }
 #endif
 
-static BOOL update(unsigned mode, int lock) {
+static BOOL update(unsigned mode, int lock, BOOL *restoredSleep) {
     NSMutableDictionary *original = [loadState(@JOURNAL) mutableCopy];
     if (!original) return NO;
     if (!mode && !original.count)
@@ -178,6 +178,9 @@ static BOOL update(unsigned mode, int lock) {
                 ok = NO;
                 continue;
             }
+            if (restoredSleep && [key isEqual:@"sleep"] && [old isEqual:@1] &&
+                [original[key] isEqual:@0] && CFGetTypeID((__bridge CFTypeRef)original[key]) == CFNumberGetTypeID())
+                *restoredSleep = YES;
             [original removeObjectForKey:key];
             if (!saveState(original, @JOURNAL)) return NO;
         }
@@ -186,14 +189,20 @@ static BOOL update(unsigned mode, int lock) {
     return ok;
 }
 
-static BOOL applySettings(unsigned mode) {
+static BOOL transaction(unsigned mode, void (*afterRestore)(int)) {
     applying = mode != 0;
     int fd = open(BASE "/lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
     if (fd < 0) return NO;
 #ifndef WAKIVO_TEST
     currentLock = fd;
 #endif
-    BOOL ok = !flock(fd, LOCK_EX | LOCK_NB) && update(mode, fd);
+    BOOL restoredSleep = NO;
+    BOOL ok = !flock(fd, LOCK_EX | LOCK_NB) && update(mode, fd, &restoredSleep);
+    if (ok && !mode && restoredSleep && afterRestore) afterRestore(fd);
     close(fd);
     return ok;
+}
+
+static BOOL applySettings(unsigned mode) {
+    return transaction(mode, NULL);
 }

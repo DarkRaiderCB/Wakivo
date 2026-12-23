@@ -57,7 +57,7 @@ def wait_for_state(expected, timeout=25):
 
 def trace():
     events = sudo("/bin/cat", BASE / "trace", check=False).stdout
-    return re.findall(r"^stage (starting|listening|peer|rejected|message|reply|delay|watchdog|write)$", events, re.M)
+    return re.findall(r"^stage (starting|listening|peer|rejected|message|reply|delay|watchdog|write|sleepnow)$", events, re.M)
 
 
 def wrong_build(name):
@@ -75,7 +75,51 @@ def wrong_build(name):
     expect(0, "status")
 
 
-def exercise():
+def hardware(folder, lid="closed", display="internal"):
+    fixture = folder / "hardware.json"
+    fixture.write_text(json.dumps(dict(lid=lid, display=display)))
+    install(fixture, BASE / fixture.name, "600")
+
+
+def check_requests(label, count):
+    deadline = time.monotonic() + 8
+    while subprocess.run(client("status"), timeout=10).returncode == 23:
+        if time.monotonic() > deadline:
+            raise RuntimeError("Recovery stalled")
+        time.sleep(0.1)
+    expect(0, "status")
+    check("sleep decision " + label, trace().count("sleepnow") == count)
+
+
+def sleep_guards(folder):
+    for lid, display in (("open", "internal"), ("unknown", "internal"),
+                         ("closed", "external"), ("closed", "unknown"),
+                         ("closed", "internal")):
+        hardware(folder, lid, display)
+        result = subprocess.run(client("lease", "1", "60", "1"), input="x\n",
+                                capture_output=True, text=True, timeout=15, check=True)
+        check("native release acknowledged", result.stdout.splitlines() == ["ready", "native-release"])
+        check_requests(lid + " " + display, int((lid, display) == ("closed", "internal")))
+    fixture = folder / "already-disabled"
+    fixture.write_text(json.dumps(dict(INITIAL, sleep=1)))
+    install(fixture, BASE / "simulated.json", "600")
+    subprocess.run(client("lease", "1", "60", "1"), input=b"x\n", timeout=15, check=True)
+    wait_for_state(dict(INITIAL, sleep=1))
+    check_requests("preexisting override", 1)
+    install(folder / "initial", BASE / "simulated.json", "600")
+    with subprocess.Popen(client("lease", "1", "60", "1"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        wait_for_state(dict(INITIAL, sleep=1))
+        proc.stdin.write(b"0\n")
+        proc.stdin.flush()
+        wait_for_state(INITIAL)
+        expect(24, "status")
+        check("sleep suppressed during active lease", trace().count("sleepnow") == 1)
+        proc.communicate(b"x\n", timeout=10)
+    check_requests("already released", 1)
+
+
+def exercise(folder):
     expect(0, "status")
     expect(20, "status", user="daemon")
     expect(20, "status", name="copy")
@@ -115,6 +159,8 @@ def exercise():
                 proc.stdin.close()
                 proc.wait(timeout=15)
     wait_for_state(INITIAL)
+    check_requests("missing hardware", 0)
+    sleep_guards(folder)
     with subprocess.Popen(client("lease", "1", "90", "1"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         wait_for_state(dict(INITIAL, sleep=1))
@@ -122,17 +168,20 @@ def exercise():
         proc.communicate("!\n", timeout=10)
         check("abrupt client exit", proc.returncode == 5)
         wait_for_state(INITIAL, timeout=6)
+    check_requests("client crash", 2)
     with subprocess.Popen(client("lease", "1", "2", "1"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         wait_for_state(dict(INITIAL, sleep=1))
         wait_for_state(INITIAL)
         check("expired lease", proc.communicate("x\n", timeout=10)[0].startswith("ready"))
+    check_requests("expiry", 3)
     with subprocess.Popen(client("lease", "1", "90", "1"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         wait_for_state(dict(INITIAL, sleep=1))
         wait_for_state(INITIAL, timeout=20)
         check("missed heartbeat releases the hold", proc.poll() is None)
         proc.communicate("x\n", timeout=10)
+    check_requests("heartbeat timeout", 4)
     with subprocess.Popen(client("lease", "3", "90", "3"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         wait_for_state(dict.fromkeys(INITIAL, 1))
@@ -141,6 +190,7 @@ def exercise():
         proc.communicate("x\n", timeout=15)
     expect(0, "status")
     check("daemon crash recovery", not (BASE / "pending.json").exists())
+    check_requests("daemon restart", 5)
 
 
 def journal_failures(folder):
@@ -399,12 +449,15 @@ def main(folder):
               all(path.stat().st_uid == 0 and not path.stat().st_mode & 0o022
                   for path in (PLIST, BASE, BASE / "client", BASE / "helper")))
         try:
-            exercise()
+            exercise(folder)
             slow_transaction()
             interrupted_transaction()
             journal_failures(folder)
+            check_requests("incomplete writes", 5)
             manual_change(folder)
+            check_requests("manual power profile change", 6)
             disconnected_profile(folder)
+            check_requests("incomplete restore", 6)
             for version in ("other", "test"):
                 sudo(CTL, "bootout", DOMAIN)
                 install(folder / version / "client", BASE / "client")

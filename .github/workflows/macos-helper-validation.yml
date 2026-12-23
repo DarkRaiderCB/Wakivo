@@ -20,6 +20,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
+      - name: Validate PyPI tools, upgrade, launcher and uninstall
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --no-project --python 3.13 scripts/macos-trust/package_cycle.py
       - name: Verify real pmset changes and crash recovery
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

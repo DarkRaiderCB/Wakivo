@@ -75,9 +75,9 @@ def wrong_build(name):
     expect(0, "status")
 
 
-def hardware(folder, lid="closed", display="internal"):
+def hardware(folder, lid="closed", display="internal", console="same"):
     fixture = folder / "hardware.json"
-    fixture.write_text(json.dumps(dict(lid=lid, display=display)))
+    fixture.write_text(json.dumps(dict(lid=lid, display=display, console=console)))
     install(fixture, BASE / fixture.name, "600")
 
 
@@ -92,6 +92,9 @@ def check_requests(label, count):
 
 
 def sleep_guards(folder):
+    hardware(folder, console="different")
+    subprocess.run(client("lease", "1", "60", "1"), input=b"x\n", timeout=15, check=True)
+    check_requests("changed console user", 0)
     for lid, display in (("open", "internal"), ("unknown", "internal"),
                          ("closed", "external"), ("closed", "unknown"),
                          ("closed", "internal")):
@@ -117,6 +120,12 @@ def sleep_guards(folder):
         check("sleep suppressed during active lease", trace().count("sleepnow") == 1)
         proc.communicate(b"x\n", timeout=10)
     check_requests("already released", 1)
+    with subprocess.Popen(client("lease", "1", "60", "1"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        wait_for_state(dict(INITIAL, sleep=1))
+        install(folder / "initial", BASE / "simulated.json", "600")
+        proc.communicate(b"x\n", timeout=10)
+    check_requests("manual sleep restoration", 1)
 
 
 def exercise(folder):
@@ -191,6 +200,13 @@ def exercise(folder):
     expect(0, "status")
     check("daemon crash recovery", not (BASE / "pending.json").exists())
     check_requests("daemon restart", 5)
+    # The native client sees EOF, not a stop command, when the menu app dies.
+    with subprocess.Popen(client("lease", "1", "60", "1"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as proc:
+        wait_for_state(dict(INITIAL, sleep=1))
+        proc.communicate(timeout=10)
+    wait_for_state(INITIAL)
+    check_requests("menu app pipe closed", 6)
 
 
 def journal_failures(folder):
@@ -453,11 +469,11 @@ def main(folder):
             slow_transaction()
             interrupted_transaction()
             journal_failures(folder)
-            check_requests("incomplete writes", 5)
+            check_requests("incomplete writes", 6)
             manual_change(folder)
-            check_requests("manual power profile change", 6)
+            check_requests("manual power profile change", 7)
             disconnected_profile(folder)
-            check_requests("incomplete restore", 6)
+            check_requests("incomplete restore", 7)
             for version in ("other", "test"):
                 sudo(CTL, "bootout", DOMAIN)
                 install(folder / version / "client", BASE / "client")

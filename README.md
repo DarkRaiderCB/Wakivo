@@ -103,8 +103,11 @@ Use a disposable machine for evaluation.
   to normal or the session ends. Critical heat ends the session.
 - Wakivo listens for power events and checks again about every two seconds.
   An external display or an unknown display state suppresses lid actions.
-  When Wakivo restores its own sleep override at session end, it requests
-  sleep if the lid is still closed and no external display is detected.
+  After restoring its own sleep override, the updated system helper can
+  request sleep even if the menu app crashed. It requires a closed lid,
+  the same console user and only the built-in display online. If it cannot
+  verify these conditions, the Mac may stay awake. Updating the Python
+  package alone leaves the installed helper unchanged.
 - Locking checks the macOS return code. Use macOS's own lock settings
   for security. Opening the lid leaves the screen locked. Dimming uses
   open-lid samples and private APIs. Wakivo limits display changes to

@@ -29,19 +29,25 @@ static uint64_t now(void) {
 
 // Require positive evidence for both conditions. A daemon without access to
 // display information must never infer an undocked laptop from an empty list.
+static BOOL eligibleForSleep(BOOL sameUser, BOOL internalOnly, BOOL closed) {
+    return sameUser && internalOnly && closed;
+}
+
 static BOOL closedUndocked(void) {
 #ifdef WAKIVO_TEST
     NSDictionary *fixture = loadState(@BASE "/hardware.json");
-    return [fixture[@"lid"] isEqual:@"closed"] && [fixture[@"display"] isEqual:@"internal"];
+    return eligibleForSleep([fixture[@"console"] isEqual:@"same"],
+                            [fixture[@"display"] isEqual:@"internal"],
+                            [fixture[@"lid"] isEqual:@"closed"]);
 #elif defined(WAKIVO_LIVE_CI)
-    return NO;
+    return eligibleForSleep(NO, NO, NO);
 #else
     struct stat console;
-    if (stat("/dev/console", &console) || console.st_uid != allowed) return NO;
+    BOOL sameUser = !stat("/dev/console", &console) && console.st_uid == allowed;
     CGDirectDisplayID displays[32];
     uint32_t count = 0;
-    if (CGGetOnlineDisplayList(32, displays, &count) != kCGErrorSuccess ||
-        count != 1 || !CGDisplayIsBuiltin(displays[0])) return NO;
+    BOOL internalOnly = CGGetOnlineDisplayList(32, displays, &count) == kCGErrorSuccess &&
+                        count == 1 && CGDisplayIsBuiltin(displays[0]);
     io_service_t root = IOServiceGetMatchingService(kIOMainPortDefault,
                                                    IOServiceMatching("IOPMrootDomain"));
     if (!root) return NO;
@@ -50,7 +56,7 @@ static BOOL closedUndocked(void) {
     IOObjectRelease(root);
     BOOL closed = lid == kCFBooleanTrue;
     if (lid) CFRelease(lid);
-    return closed;
+    return eligibleForSleep(sameUser, internalOnly, closed);
 #endif
 }
 

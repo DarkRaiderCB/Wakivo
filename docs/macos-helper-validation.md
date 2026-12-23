@@ -49,6 +49,25 @@ check builds a wheel, installs it into an isolated uv environment, builds
 the kit and registers the real daemon. It queries status without requesting
 a power change, then removes the daemon. See the [workflow runs](https://github.com/DarkRaiderCB/Wakivo/actions/workflows/macos-helper-validation.yml).
 
+### Sleep after a closed-lid session
+
+The helper checks that it restored `SleepDisabled` from 1 to the recorded
+original value of 0 and that recovery finished. Before requesting sleep it
+checks the console user, lid and displays twice. It skips the request if
+the Mac is open, an external display is online or a reading is unavailable.
+It also skips it for a mode change within a running session. The standalone
+emergency tool never requests sleep.
+
+The simulated daemon records sleep decisions for normal release, lost
+clients, timeouts and daemon restarts. The live CI build cannot issue
+`sleepnow`. A physical test must still confirm that the system daemon can
+read the built-in display with the lid closed and that macOS enters sleep.
+Check sleep and wake events separately from the power settings and screen lock.
+
+Upgrade the menu app and native kit together. The updated app keeps the
+normal end-of-session sleep check for older kits. Those kits cannot request
+sleep on their own after the app crashes.
+
 ### Real power changes on hosted runners
 
 [The live test](../scripts/macos-trust/live.py) reads the initial values with

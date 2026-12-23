@@ -131,14 +131,26 @@ def test_release_check_handles_newer_and_offline(monkeypatch):
     from wakivo.gui import control
 
     monkeypatch.setattr(control, "__version__", "1.0.2")
-    monkeypatch.setattr(control, "urlopen", lambda *a, **kw: BytesIO(b'{"tag_name":"v1.0.10"}'))
-    assert "v1.0.10 is available" in control.release_message()
+    def published(url, timeout):
+        assert url == "https://pypi.org/pypi/wakivo/json"
+        assert timeout == 8
+        return BytesIO(b'{"info":{"version":"1.0.10"}}')
+
+    monkeypatch.setattr(control, "urlopen", published)
+    assert "1.0.10 is available on PyPI" in control.release_message()
+    for installed in ("1.0.10", "1.1.0"):
+        monkeypatch.setattr(control, "__version__", installed)
+        assert "up to date" in control.release_message()
+
+    for payload in (b"invalid", b"{}", b'{"info":{"version":null}}'):
+        monkeypatch.setattr(control, "urlopen", lambda *a, **kw: BytesIO(payload))
+        assert "Could not compare" in control.release_message()
 
     def offline(*args, **kwargs):
         raise TimeoutError()
 
     monkeypatch.setattr(control, "urlopen", offline)
-    assert "Could not check" in control.release_message()
+    assert "Could not reach PyPI" in control.release_message()
 
 
 def test_heat_and_battery_stop_before_mutations(monkeypatch, tmp_path):

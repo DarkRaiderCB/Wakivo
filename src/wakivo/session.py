@@ -30,6 +30,7 @@ class Status:
     remaining: float | None = None
     """Seconds left, when the hold is time-bounded. None means open-ended."""
     generation: int = 0
+    started_at: float = 0.0
 
 
 class HoldController:
@@ -55,6 +56,7 @@ class HoldController:
         with self._lock:
             self._backend.acquire(wants, f"wakivo: {trigger.description}")
             self._generation += 1
+            self._started_at = time.monotonic()
             self._trigger = trigger
             self._wants = wants
             # Timer triggers know how long they run; nothing else does, and a
@@ -107,6 +109,7 @@ class HoldController:
                 display=self._wants.display,
                 remaining=remaining,
                 generation=self._generation,
+                started_at=self._started_at,
             )
 
     def _wait_then_release(self, trigger: Trigger) -> None:

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 SUPPORTED_PLATFORMS = ("darwin", "win32")
-INSTALL_HINT = 'the GUI needs its extra: pipx install "wakivo[gui]"'
+INSTALL_HINT = 'the GUI needs its extra: uv tool install "wakivo[gui]"'
 LINUX_HINT = "wakivo-gui runs on macOS and Windows only. Use the `wakivo` CLI"
 
 
@@ -38,6 +39,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.install or args.uninstall:
         return _manage(args)
 
+    # Legacy launchers call main() from their bundled interpreter. Avoid
+    # sending them back through LaunchServices after a package upgrade.
+    if sys.platform == "darwin" and Path(sys.executable).parts[-4:] != (
+        "Wakivo.app", "Contents", "MacOS", "Wakivo"
+    ):
+        return _manage(args)
+
+    return _run_menu()
+
+
+def _run_menu() -> int:
     from .instance import acquire
 
     if not acquire():
@@ -57,7 +69,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _manage(args: argparse.Namespace) -> int:
     try:
-        from .launcher import LauncherError, install, uninstall
+        from .launcher import LauncherError, install, launch_macos, uninstall
     except ImportError:
         print(f"wakivo: {INSTALL_HINT}", file=sys.stderr)
         return 2
@@ -74,8 +86,15 @@ def _manage(args: argparse.Namespace) -> int:
                 print("nothing to remove")
             return 0
 
+        if not args.install:
+            launch_macos()
+            return 0
+
         for path in install():
             print(f"created {path}")
+    except ImportError:
+        print(f"wakivo: {INSTALL_HINT}", file=sys.stderr)
+        return 2
     except (LauncherError, OSError) as error:
         print(f"wakivo: {error}", file=sys.stderr)
         return 1

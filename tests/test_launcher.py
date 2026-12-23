@@ -136,7 +136,7 @@ def test_the_bundle_is_a_virtualenv_so_the_boot_module_is_found(home) -> None:
     assert "home = " in config.read_text()
 
     source = boot_module(app).read_text()
-    assert "from wakivo.gui import main" in source
+    assert "from wakivo.gui import _run_menu" in source
 
     # No environment reliance left over.
     plist = plistlib.loads((app / "Contents" / "Info.plist").read_bytes())
@@ -288,3 +288,77 @@ def test_the_version_matches_what_was_installed() -> None:
     import wakivo
 
     assert wakivo.__version__ == installed("wakivo")
+
+
+@macos_only
+def test_gui_command_opens_one_cached_bundle(home, monkeypatch):
+    from wakivo.gui import launcher
+
+    opened = []
+    run = subprocess.run
+
+    def launch(args, **kwargs):
+        if args[0] == "/usr/bin/open":
+            opened.append(Path(args[1]))
+            assert kwargs["check"] and kwargs["timeout"] > 0
+            return
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(launcher.subprocess, "run", launch)
+    monkeypatch.setattr(gui, "_run_menu", lambda: pytest.fail("Direct launch"))
+    app = home / "Applications/Wakivo.app"
+    assert gui.main([]) == 0
+    original = app.stat().st_ino
+    assert gui.main([]) == 0
+    assert app.stat().st_ino == original
+    assert opened == [app, app]
+    assert "_run_menu()" in boot_module(app).read_text()
+
+
+@macos_only
+def test_app_startup_never_relaunches_itself(home, monkeypatch):
+    from wakivo.gui import launcher
+
+    app, = launcher.install()
+    monkeypatch.setattr(launcher, "launch_macos", lambda: pytest.fail("Repeated launch"))
+    monkeypatch.setattr(gui, "_run_menu", lambda: 42)
+    monkeypatch.setattr(sys, "executable", str(app / "Contents/MacOS/Wakivo"))
+    assert gui.main([]) == 42  # 0.2.0 launcher
+    source = boot_module(app).read_text()
+    monkeypatch.setattr(sys, "path", sys.path.copy())
+    import os
+    with monkeypatch.context() as m:
+        m.setattr(os, "_exit", lambda code: (_ for _ in ()).throw(SystemExit(code)))
+        with pytest.raises(SystemExit) as exit:
+            exec(source, {})
+        assert exit.value.code == 42
+
+
+@macos_only
+def test_refresh_preserves_previous_app_and_survives_failed_build(home, monkeypatch):
+    from wakivo.gui import launcher
+
+    app, = launcher.install()
+    (app / "Local notes").write_text("preserve")
+    monkeypatch.setattr(launcher, "__version__", "9.0.1")
+    with monkeypatch.context() as m:
+        def fail(path):
+            raise launcher.LauncherError("failed build")
+        m.setattr(launcher, "_check_bundled_interpreter", fail)
+        assert gui.main([]) == 1
+        assert (app / "Local notes").read_text() == "preserve"
+    launcher._install_macos(reuse=True)
+    assert plistlib.loads((app / "Contents/Info.plist").read_bytes())["CFBundleVersion"] == "9.0.1"
+    saved, = app.parent.glob(".wakivo-previous-*/Wakivo/Local notes")
+    assert saved.read_text() == "preserve"
+
+
+@macos_only
+def test_unknown_app_is_not_replaced_or_opened(home, monkeypatch):
+    from wakivo.gui import launcher
+    app = home / "Applications/Wakivo.app"
+    app.mkdir(parents=True)
+    (app / "notes").write_text("untouched")
+    monkeypatch.setattr(launcher.subprocess, "run", lambda *a, **kw: pytest.fail("Unexpected launch"))
+    assert gui.main([]) == 1
+    assert (app / "notes").read_text() == "untouched"

@@ -180,7 +180,7 @@ class Monitor:
             self.samples = mac.brightness_samples()
         elif "dark" in effects:
             if not self.samples:
-                self.app.warn("No open-lid brightness sample. Dimming skipped.")
+                self.app.warn("Open the lid so Wakivo can check screen brightness before dimming.")
             desired.update(dict.fromkeys(self.samples, 0))
         if desired and not self.handle:
             self.handle = acquire()
@@ -213,14 +213,14 @@ class Monitor:
                 except Exception as error:
                     self.app._controller.stop()
                     if isinstance(error, power.RecoveryPending):
-                        self.app.warn("Power restoration or sleep request unconfirmed. Check your Mac.")
+                        self.app.warn("Check your Mac. Sleep or settings restoration is unconfirmed.")
                     elif str(error) != "Screen lock failed":
-                        self.app.warn("Settings failed. Check native helper and recovery.")
+                        self.app.warn("Session ended. Check your session settings and helper setup.")
                     self.retry = time.monotonic() + 60
                     try:
                         self.restore()
                     except Exception:
-                        self.app.warn("Restoration incomplete. Retrying.")
+                        self.app.warn("Retrying changes to restore your previous settings…")
                 finally:
                     del pool
                 self.app.changed.wait(2)
@@ -229,4 +229,4 @@ class Monitor:
             try:
                 self.restore()
             except Exception:
-                self.app.warn("Restoration incomplete. Retrying.")
+                self.app.warn("Retrying changes to restore your previous settings…")

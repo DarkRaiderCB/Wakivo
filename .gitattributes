@@ -1,0 +1,4 @@
+src/wakivo/native/*.m text eol=lf
+src/wakivo/native/*.h text eol=lf
+src/wakivo/native/*.sh text eol=lf
+scripts/macos-trust/stage.sh text eol=lf

@@ -31,14 +31,15 @@ def newer(tag, current):
 
 def release_message():
     try:
-        with urlopen("https://api.github.com/repos/DarkRaiderCB/Wakivo/releases/latest",
-                     timeout=8) as response:
-            tag = json.loads(response.read(512_000))["tag_name"]
-        if newer(tag, __version__):
-            return f"{tag} is available. You have {__version__}."
+        with urlopen("https://pypi.org/pypi/wakivo/json", timeout=8) as response:
+            latest = json.loads(response.read(512_000))["info"]["version"]
+        if newer(latest, __version__):
+            return f"Wakivo {latest} is available on PyPI. You have {__version__}."
         return f"Wakivo {__version__} is up to date."
-    except Exception:
-        return "Could not check GitHub releases."
+    except OSError:
+        return "Could not reach PyPI. Check your connection and try again."
+    except (KeyError, TypeError, ValueError):
+        return "Could not compare Wakivo versions. Check pypi.org/project/wakivo/."
 
 
 def endpoint():

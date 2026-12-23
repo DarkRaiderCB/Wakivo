@@ -9,7 +9,7 @@ from wakivo.native import setup
 
 
 def test_wheel_sources_are_pinned(tmp_path, monkeypatch):
-    bootstrap = setup.snapshot(tmp_path)
+    bootstrap, _ = setup.snapshot(tmp_path)
     assert bootstrap == Path("scripts/macos-trust/stage.sh").read_text()
     monkeypatch.setattr(setup, "SOURCE", tmp_path)
     (tmp_path / "install.sh").write_text("changed")
@@ -56,3 +56,36 @@ def test_only_explicit_confirmation_runs_setup(monkeypatch, state, answers, acti
     monkeypatch.setattr(setup, "apply", lambda action: actions.append(action) or setup.READY)
     helper.manage(lambda: active)
     assert not answers and actions == expected
+
+
+@pytest.mark.parametrize("choice", [0, 1])
+def test_tools_require_separate_confirmation(monkeypatch, choice):
+    def unavailable(action):
+        raise setup.ToolsRequired()
+    calls = []
+    answers = iter([2, 1, choice])
+    monkeypatch.setattr(helper, "choose", lambda *args: next(answers))
+    monkeypatch.setattr(helper, "run", lambda operation, title: operation())
+    monkeypatch.setattr(setup, "status", lambda: setup.ABSENT)
+    monkeypatch.setattr(setup, "apply", unavailable)
+    monkeypatch.setattr(helper.subprocess, "run", lambda args, **kwargs: calls.append(args))
+    helper.manage(lambda: False)
+    assert calls == ([["/usr/bin/xcode-select", "--install"]] if choice else [])
+
+
+def test_changed_installer_stops_before_admin_prompt(tmp_path, monkeypatch):
+    def changed(kit, source, env):
+        kit.mkdir()
+        for name in ("client", "helper", "recover", "install.sh"):
+            (kit / name).write_text("changed")
+    from contextlib import nullcontext
+    monkeypatch.setattr(setup.sys, "platform", "darwin")
+    monkeypatch.setattr(setup.os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(setup.os, "geteuid", lambda: 501, raising=False)
+    monkeypatch.setattr(setup.tempfile, "TemporaryDirectory", lambda **kw: nullcontext(tmp_path))
+    monkeypatch.setattr(setup, "status", lambda: setup.ABSENT)
+    monkeypatch.setattr(setup, "tools_available", lambda: True)
+    monkeypatch.setattr(setup, "build", changed)
+    monkeypatch.setattr(setup, "authorize", lambda command: pytest.fail("authorization"))
+    with pytest.raises(setup.SetupError, match="changed during"):
+        setup.apply("install")

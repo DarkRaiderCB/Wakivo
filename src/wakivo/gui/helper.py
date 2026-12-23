@@ -86,6 +86,17 @@ def manage(active):
                          else "Removing Power Helper…")
             choose("Power Helper", result if install else "Uninstalled", "Done")
             return
+    except setup.ToolsRequired:
+        if choose("Apple’s Command Line Tools required",
+                  "Open Apple’s installer to get the compiler. Once it finishes, "
+                  "return to Power Helper and choose Install again.",
+                  "Cancel", "Open Apple Installer…") == 1:
+            try:
+                subprocess.run(["/usr/bin/xcode-select", "--install"], check=True,
+                               capture_output=True, timeout=20)
+            except (OSError, subprocess.SubprocessError):
+                choose("Could not start Apple’s installer",
+                       "Check Software Update for Command Line Tools.", "Done")
     except setup.SetupError as error:
         choose("Power Helper", str(error), "Done")
     except (OSError, subprocess.SubprocessError):

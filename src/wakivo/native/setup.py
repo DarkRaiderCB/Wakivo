@@ -37,6 +37,16 @@ class SetupError(Exception):
     pass
 
 
+class ToolsRequired(SetupError):
+    pass
+
+
+def tools_available():
+    return all(subprocess.run(args, env=ENV, timeout=15, capture_output=True).returncode == 0
+               for args in (["/usr/bin/xcode-select", "-p"],
+                            ["/usr/bin/xcrun", "--find", "clang"]))
+
+
 def trusted(path, directory=False):
     info = path.lstat()
     kind = stat.S_ISDIR if directory else stat.S_ISREG
@@ -67,7 +77,7 @@ def snapshot(folder):
         raise SetupError("Helper source verification failed. Reinstall Wakivo from a trusted build.")
     for name, content in data.items():
         (folder / name).write_bytes(content)
-    return data["stage.sh"].decode()
+    return data["stage.sh"].decode(), data["install.sh"]
 
 
 def authorize(command):
@@ -88,15 +98,18 @@ def apply(action):
     if action == "install":
         if status() != ABSENT:
             raise SetupError("Existing helper files detected. Verify before installing.")
-        if subprocess.run(["/usr/bin/xcrun", "--find", "clang"], env=ENV,
-                          timeout=15, capture_output=True).returncode:
-            raise SetupError("Install Apple’s Command Line Tools, then try again.")
+        if not tools_available():
+            raise ToolsRequired("Install Apple’s Command Line Tools, then try again.")
         with tempfile.TemporaryDirectory(prefix="wakivo-", dir="/private/tmp") as tmp:
             source = Path(tmp)
-            bootstrap = snapshot(source)
+            bootstrap, installer = snapshot(source)
             kit = source / "kit"
             build(kit, source, env=ENV)
-            authorize([*prefix, "-c", bootstrap, "stage", str(kit), approval(kit)])
+            try:
+                digest = approval(kit, installer)
+            except ValueError as error:
+                raise SetupError(str(error)) from error
+            authorize([*prefix, "-c", bootstrap, "stage", str(kit), digest])
         expected = READY
     elif action == "remove":
         if status() != READY:

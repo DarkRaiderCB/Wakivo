@@ -127,6 +127,29 @@ pins the installing account and registers a separate system launchd job.
 It never runs Python as root. A wheel update cannot replace this job. Remove
 the idle helper and review a new kit for each upgrade.
 
+### Menu installation on an evaluation Mac
+
+Open **Power Helper…** from the menu or the Power tab. Verification checks
+file ownership and permissions, checks for a recovery journal and asks the
+installed client for status. The installer refuses to replace existing files.
+Stop sessions and wait for recovery before removing or upgrading the helper.
+
+The menu trusts the installed Python package, the current account and the
+local Apple toolchain. It checks the packaged native sources and scripts
+against a digest in that package. This detects inconsistent files. Anyone
+who can change the whole package could change the digest as well. The
+menu builds as the logged-in user, then passes the staging script and
+build digest to macOS for administrator approval. Only the shell operation
+runs with elevated privileges. The account requesting installation remains
+the helper's client account even if another administrator approves it.
+
+The hosted [GUI lifecycle check](../scripts/macos-trust/gui_cycle.py) uses
+the installed wheel and replaces the interactive authorization call with
+runner sudo. It exercises the quoted command, install, status, removal
+and reinstall. This leaves the real macOS consent dialog untested.
+
+### Manual installation
+
 On a **disposable evaluation machine only**, retain the digest printed by
 the trusted build separately from the kit. Set `approved` to that saved
 digest. Never recalculate it from the kit at installation time. Capture

@@ -3,6 +3,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 
 from wakivo.native import setup
 
@@ -20,10 +21,9 @@ def main():
             os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and
             os.getenv("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}):
         raise SystemExit("Requires a GitHub-hosted macOS validation job")
-    subprocess.run(["/usr/bin/osascript", "-e",
-                    "on run\nreturn 1\nend run\n" +
-                    setup.AUTH.replace("on run argv", "on validate(argv)").replace(
-                        "end run", "end validate")], check=True, timeout=15)
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["/usr/bin/osacompile", "-o", tmp + "/authorization.scpt",
+                        "-e", setup.AUTH], check=True, timeout=15)
     setup.authorize = admin
     assert setup.status() == setup.ABSENT
     for cycle in ("install", "reinstall"):

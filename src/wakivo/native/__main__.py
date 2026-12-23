@@ -8,10 +8,13 @@ import subprocess
 import sys
 
 
-def approval(directory):
+def approval(directory, installer=None):
     manifest = bytearray()
     for name in ("client", "helper", "recover", "install.sh"):
-        digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        data = (directory / name).read_bytes()
+        if name == "install.sh" and installer is not None and data != installer:
+            raise ValueError("Installer changed during the build. Setup stopped.")
+        digest = hashlib.sha256(data).hexdigest()
         manifest.extend(f"{digest}  {name}\n".encode("ascii"))
     return hashlib.sha256(manifest).hexdigest()
 

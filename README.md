@@ -91,10 +91,23 @@ desk before relying on it. Hardware and crash testing is still in progress.
 
 #### Native power helper
 
+On a disposable test Mac, stop any session and choose **Power Helper…**
+from the cup menu or **Session settings → Power → Power Helper…**. The
+window checks the service for your account. Choose **Install…**, review
+the permissions and confirm. Wakivo builds the files locally with Apple’s
+Command Line Tools. If missing, choose **Open Apple Installer…**, finish
+setup and retry. macOS asks for administrator authorization. Wait for
+**Installed and responding** before starting a protected session.
+
+Use **Verify again** to refresh status. To upgrade, stop all sessions and
+wait for recovery, choose **Uninstall…**, then install again from your
+updated copy of Wakivo. Remove the helper before uninstalling the app.
+Cancel any unexpected administrator prompt.
+
 The wheel includes native source. A developer can build a reviewable kit
 from a trusted checkout with Apple's Command Line Tools and
 `uv run python -m wakivo.native ./wakivo-kit`. Building it requires no
-administrator access. Neither the wheel nor the launcher installs it.
+administrator access. Installing the wheel or launcher alone leaves the helper untouched.
 
 The optional helper changes system sleep and Low Power Mode. A separate
 native client asks for confirmation each time it requests a new session.

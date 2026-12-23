@@ -29,6 +29,8 @@ def snapshot():
         line = line.strip()
         if line.endswith(":"):
             source = {"AC Power:": "c", "Battery Power:": "b"}.get(line)
+        if source == "c" and (timer := re.fullmatch(r"displaysleep\s+(\d{1,4})", line)):
+            state["c.displaysleep"] = int(timer[1])
         match = re.fullmatch(r"(lowpowermode|powermode)\s+([012])", line)
         if source and match:
             state[source + "." + match[1]] = int(match[2])
@@ -78,24 +80,20 @@ def exercise(mode, before, after, scenario):
 
 
 def main(folder):
-    for flag in ("", "custom", "live", "cap"):
-        for privileged in (False, True):
-            args = [PMSET, "-g"] + ([flag] if flag else [])
-            result = (sudo(*args, check=False) if privileged else
-                      subprocess.run(args, capture_output=True, text=True, timeout=8))
-            fields = re.findall(r"(?im)^\s*(SleepDisabled|disablesleep|sleep|displaysleep|lowpowermode|powermode|AC Power|Battery Power)\b[ :\t=]*(\d{0,4})", result.stdout)
-            print("REPORT", flag or "summary", int(privileged), result.returncode, len(result.stdout), fields)
     original = snapshot()
     print("BASELINE", sorted(original.items()), flush=True)
-    if "sleep" not in original:
-        print("UNSUPPORTED missing SleepDisabled")
-        return
+    timer = "sleep" not in original
+    if timer:
+        print("UNSUPPORTED missing SleepDisabled, skipping production modes")
+        if original.get("c.displaysleep") != 0:
+            raise RuntimeError("No safe display timer baseline")
+        print("LIVE AC displaysleep 0 to 60 minutes", flush=True)
     if Path("/dev/console").stat().st_uid != os.getuid():
         print("UNSUPPORTED no console ownership")
         return
     if BASE.exists() or PLIST.exists() or sudo(CTL, "print", DOMAIN, check=False).returncode == 0:
         raise RuntimeError("Refusing existing job")
-    subprocess.run(["sh", "scripts/macos-trust/build.sh", folder, "live"], check=True, timeout=60)
+    subprocess.run(["sh", "scripts/macos-trust/build.sh", folder, "timer" if timer else "live"], check=True, timeout=60)
     plist = folder / "job.plist"
     plist.write_bytes(plistlib.dumps({
         "Label": LABEL, "ProgramArguments": [str(BASE / "helper"), str(os.getuid())],
@@ -109,8 +107,16 @@ def main(folder):
         install(plist, PLIST, "644")
         sudo(CTL, "bootstrap", "system", PLIST)
         subprocess.run([BASE / "client", "status"], check=True, timeout=15)
-        for mode in (1, 2):
-            after = {k: 1 if (k == "sleep") == (mode == 1) else v for k, v in original.items()}
+        for mode in ([1] if timer else [1, 2]):
+            after = original.copy()
+            if timer:
+                after["c.displaysleep"] = 60
+            elif mode == 1:
+                after["sleep"] = 1
+            else:
+                for key in original:
+                    if key.endswith("powermode"):
+                        after[key] = 1
             if after == original:
                 print("UNSUPPORTED no change available for mode", mode, flush=True)
                 continue

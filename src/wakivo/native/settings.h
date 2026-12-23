@@ -88,18 +88,29 @@ static NSDictionary *readSettings(void) {
         NSInteger level;
         if (![scan scanUpToCharactersFromSet:NSCharacterSet.whitespaceCharacterSet intoString:&name]
             || ![scan scanInteger:&level]) continue;
+#if defined(WAKIVO_TIMER_CI) && defined(WAKIVO_LIVE_CI)
+        // Hosted VMs may expose only AC display idle time. Refuse any other baseline.
+        if ([source isEqual:@"c"] && [name isEqual:@"displaysleep"] &&
+            (level == 0 || level == 60)) result[@"sleep"] = @(level == 60);
+#else
         NSString *key = [name isEqual:@"SleepDisabled"] ? @"sleep" :
             [source stringByAppendingFormat:@".%@", name];
         if (key && valid(key, @(level))) result[key] = @(level);
+#endif
     }
     return result[@"sleep"] ? result : nil;
 }
 
 static BOOL setValue(NSString *key, NSNumber *value, int lock) {
     if (!valid(key, value)) return NO;
+#if defined(WAKIVO_TIMER_CI) && defined(WAKIVO_LIVE_CI)
+    if (![key isEqual:@"sleep"]) return NO;
+    NSArray *args = @[@"-c", @"displaysleep", value.boolValue ? @"60" : @"0"];
+#else
     NSArray *args = [key isEqual:@"sleep"] ? @[@"-a", @"disablesleep", value.stringValue] :
         @[[@"-" stringByAppendingString:[key substringToIndex:1]],
           [key substringFromIndex:2], value.stringValue];
+#endif
     return pmset(args, lock) != nil;
 }
 

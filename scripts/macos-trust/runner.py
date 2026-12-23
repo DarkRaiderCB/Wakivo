@@ -1,4 +1,5 @@
 """Exercise a system LaunchDaemon on disposable GitHub runners only."""
+import hashlib
 import json
 import os
 import plistlib
@@ -56,7 +57,7 @@ def wait_for_state(expected, timeout=25):
 
 def trace():
     events = sudo("/bin/cat", BASE / "trace", check=False).stdout
-    return re.findall(r"^stage (starting|listening|peer|rejected|message|reply)$", events, re.M)
+    return re.findall(r"^stage (starting|listening|peer|rejected|message|reply|delay|watchdog|write)$", events, re.M)
 
 
 def wrong_build(name):
@@ -202,6 +203,43 @@ def disconnected_profile(folder):
     check("retried disconnected profile", not (BASE / "pending.json").exists())
 
 
+def slow_transaction():
+    # Hold the worker across a short deadline. The watchdog must still revoke
+    # the lease and serve status before the worker returns.
+    marker = BASE / "delay"
+    baseline = len(trace())
+    sudo("/usr/bin/touch", marker)
+    try:
+        with subprocess.Popen(client("lease", "3", "2", "3"), stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, text=True) as proc:
+            deadline = time.monotonic() + 4.5
+            while "watchdog" not in trace()[baseline:]:
+                if time.monotonic() > deadline:
+                    raise RuntimeError("Watchdog blocked by slow settings worker")
+                time.sleep(0.1)
+            check("worker still blocked when approval expired", proc.poll() is None)
+            expect(23, "status")
+            proc.communicate(timeout=10)
+            stages = trace()[baseline:]
+            check("no writes after watchdog revocation",
+                  proc.returncode == 23 and "delay" in stages and
+                  stages.index("delay") < stages.index("watchdog") and
+                  "write" not in stages[stages.index("watchdog"):])
+        wait_for_state(INITIAL)
+        expect(0, "status")
+    finally:
+        sudo("/bin/rm", "-f", marker)
+
+
+def approved_hash(kit):
+    manifest = b"".join(
+        hashlib.sha256((kit / name).read_bytes()).hexdigest().encode() +
+        b"  " + name.encode() + b"\n"
+        for name in ("client", "helper", "install.sh")
+    )
+    return hashlib.sha256(manifest).hexdigest()
+
+
 def production_status(folder):
     """Exercise the real wheel and installer, without requesting any power changes."""
     base = BASE.with_name("io.wakivo.power")
@@ -211,28 +249,73 @@ def production_status(folder):
     kit = folder / "kit"
     subprocess.run(["uv", "build", "--wheel", "--out-dir", folder], check=True, timeout=90)
     wheel, = folder.glob("*.whl")
-    subprocess.run(["uv", "run", "--no-project", "--isolated", "--with", str(wheel),
-                    "--python", "3.13", "python", "-I", "-m", "wakivo.native", kit],
-                   check=True, timeout=90)
-    installer = kit / "install.sh"
-    # A missing second file exercises cleanup after staging the first binary.
+    built = subprocess.run(["uv", "run", "--no-project", "--isolated", "--with", str(wheel),
+                            "--python", "3.13", "python", "-I", "-m", "wakivo.native", kit],
+                           check=True, timeout=90, text=True, stdout=subprocess.PIPE)
+    approved = approved_hash(kit)
+    check("wheel approval matches independent digest", built.stdout.splitlines()[-1] == approved)
+    bootstrap = Path("scripts/macos-trust/stage.sh").read_text()
+
+    def stage(digest, *, required=False):
+        return sudo("/bin/sh", "-c", bootstrap, "stage", kit, digest, check=required)
+
+    def absent():
+        return (not base.exists() and not job.exists() and
+                sudo(CTL, "print", "system/io.wakivo.power", check=False).returncode != 0)
+
+    for name in ("client", "helper", "install.sh"):
+        target = kit / name
+        original = target.read_bytes()
+        try:
+            target.write_bytes(original + b"\n")
+            check(f"changed {name} refused before execution",
+                  stage(approved).returncode != 0 and absent())
+        finally:
+            target.write_bytes(original)
+
     (kit / "helper").rename(kit / "withheld")
     try:
-        failed = sudo("/bin/sh", installer, "install", check=False)
-        check("partial kit rolled back", failed.returncode != 0 and
-              not base.exists() and not job.exists())
+        check("partial kit refused", stage(approved).returncode != 0 and absent())
     finally:
         (kit / "withheld").rename(kit / "helper")
-    sudo("/bin/sh", installer, "install")
+
+    # Build separately approved, test-only installer fixtures. No fault
+    # injection option exists in the installed script or production clients.
+    script = kit / "install.sh"
+    original = script.read_text()
+    for phase, command in (("registration", 'launchctl bootstrap system "$plist"'),
+                           ("health check", '/usr/bin/sudo -n -u "#$SUDO_UID" "$base/client" status')):
+        line = "\n        " + command + "\n"
+        if original.count(line) != 1:
+            raise RuntimeError("Installer fixture out of date")
+        try:
+            script.write_text(original.replace(line, "\n        exit 71\n"))
+            failed = stage(approved_hash(kit))
+            check(f"verified rollback at {phase}", failed.returncode == 1 and absent())
+        finally:
+            script.write_text(original)
+
+    stage(approved, required=True)
+    def remove(required=True):
+        return sudo("/bin/sh", base / "remove.sh", "remove", check=required)
+
     try:
-        check("existing installation protected",
-              sudo("/bin/sh", installer, "install", check=False).returncode != 0)
+        check("existing installation protected", stage(approved).returncode != 0)
         subprocess.run([base / "client", "status"], check=True, timeout=20)
         check("production service rejects another account",
               sudo("-u", USER, base / "client", "status", check=False).returncode == 20)
         check("production service remained idle", not (base / "pending.json").exists())
+        fixture = folder / "empty-journal"
+        fixture.write_text("{}")
+        install(fixture, base / "pending.json", "600")
+        try:
+            check("uninstall refuses outstanding journal", remove(False).returncode != 0
+                  and job.exists() and (base / "pending.json").exists())
+        finally:
+            if sudo("/bin/cat", base / "pending.json").stdout == "{}":
+                sudo("/bin/rm", base / "pending.json")
     finally:
-        sudo("/bin/sh", installer, "remove")
+        remove()
     check("wheel installer removed production job", not base.exists() and not job.exists()
           and sudo(CTL, "print", "system/io.wakivo.power", check=False).returncode != 0)
 
@@ -269,6 +352,7 @@ def main(folder):
                   for path in (PLIST, BASE, BASE / "client", BASE / "helper")))
         try:
             exercise()
+            slow_transaction()
             journal_failures(folder)
             manual_change(folder)
             disconnected_profile(folder)
@@ -282,7 +366,7 @@ def main(folder):
             info = sudo(CTL, "print", DOMAIN, check=False).stdout
             print(re.findall(r"(?:state|last exit code|runs|last terminating signal) = [a-zA-Z0-9 ]+", info)[:6])
             events = sudo("/bin/cat", BASE / "trace", check=False).stdout
-            print(re.findall(r"^stage (starting|listening|peer|rejected|message|reply)$", events, re.M)[-20:])
+            print(re.findall(r"^stage (starting|listening|peer|rejected|message|reply|delay|watchdog|write)$", events, re.M)[-20:])
             raise
     finally:
         sudo(CTL, "bootout", DOMAIN, check=False)

@@ -1,10 +1,19 @@
 """Build a reviewable installation directory as a regular macOS user."""
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+
+
+def approval(directory):
+    manifest = bytearray()
+    for name in ("client", "helper", "install.sh"):
+        digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()
+        manifest.extend(f"{digest}  {name}\n".encode("ascii"))
+    return hashlib.sha256(manifest).hexdigest()
 
 
 def main():
@@ -28,6 +37,8 @@ def main():
         ], check=True, timeout=15)
     shutil.copyfile(source / "install.sh", dest / "install.sh")
     print(f"Built {dest}. Nothing installed.")
+    print("Review the kit and retain this SHA-256 separately before approval.")
+    print(approval(dest))
 
 
 if __name__ == "__main__":

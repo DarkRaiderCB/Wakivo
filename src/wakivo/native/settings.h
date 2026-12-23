@@ -22,18 +22,32 @@ static BOOL valid(NSString *key, NSNumber *value) {
            ([value isEqual:@2] && [key hasSuffix:@".powermode"]);
 }
 
+// Recovery is never cancelled by the expired lease. Each recovery command
+// still has its own timeout and failed entries stay in the journal.
+static BOOL applying;
+static BOOL inTime(void) {
+    return !applying || (!atomic_load(&revoked) && now() < workDeadline);
+}
+
 #ifdef WAKIVO_TEST
 static BOOL safeToContinue(void) { return YES; }
 static NSDictionary *readSettings(void) { return loadState(@FAKE); }
 static BOOL setValue(NSString *key, NSNumber *value, int lock) {
     NSMutableDictionary *state = [readSettings() mutableCopy];
     if (!state || !valid(key, value)) return NO;
+    if (applying && [key isEqual:@"sleep"] && !access(BASE "/delay", F_OK)) {
+        TRACE("delay");
+        sleep(5); // Simulate an unresponsive device before committing a write.
+        if (!inTime()) return NO;
+    }
+    if (applying) TRACE("write");
     state[key] = value;
     return saveState(state, @FAKE);
 }
 #else
 // The child inherits the journal lock on stdin. A daemon restart cannot race a late write.
 static NSString *pmset(NSArray<NSString *> *args, int lock) {
+    if (!inTime()) return nil;
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/pmset"];
     task.arguments = args;
@@ -43,7 +57,7 @@ static NSString *pmset(NSArray<NSString *> *args, int lock) {
     task.standardOutput = pipe;
     task.standardError = NSFileHandle.fileHandleWithNullDevice;
     if (![task launchAndReturnError:nil]) return nil;
-    for (int n = 0; n < 100 && task.running; n++) usleep(50000);
+    for (int n = 0; n < 100 && inTime() && task.running; n++) usleep(50000);
     if (task.running) {
         [task terminate];
         if (task.running) kill(task.processIdentifier, SIGKILL);
@@ -118,7 +132,7 @@ static BOOL update(unsigned mode, int lock) {
     if (!original) return NO;
     if (!mode && !original.count)
         return unlink(JOURNAL) == 0 || errno == ENOENT;
-    if (mode && !safeToContinue()) return NO;
+    if (mode && (!inTime() || !safeToContinue())) return NO;
     NSDictionary *state = readSettings();
     if (!state || !state[@"sleep"]) return NO;
     if ((mode & Eco) && state.count < 2) return NO;
@@ -139,7 +153,8 @@ static BOOL update(unsigned mode, int lock) {
             if ([old isEqual:@1]) continue;
             if (original[key]) return NO; // External change during our lease.
             original[key] = old;
-            if (!saveState(original, @JOURNAL) || !setValue(key, @1, lock) ||
+            if (!saveState(original, @JOURNAL) || !inTime() || !safeToContinue() ||
+                !setValue(key, @1, lock) ||
                 ![readSettings()[key] isEqual:@1]) return NO;
         } else if (original[key]) {
             if ([old isEqual:@1] && (!setValue(key, original[key], lock) ||
@@ -156,6 +171,7 @@ static BOOL update(unsigned mode, int lock) {
 }
 
 static BOOL applySettings(unsigned mode) {
+    applying = mode != 0;
     int fd = open(BASE "/lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
     if (fd < 0) return NO;
 #ifndef WAKIVO_TEST

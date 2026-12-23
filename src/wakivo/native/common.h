@@ -4,7 +4,7 @@
 #include <xpc/xpc.h>
 #include <unistd.h>
 
-#ifdef WAKIVO_TEST
+#if defined(WAKIVO_TEST) || defined(WAKIVO_LIVE_CI)
 #define SERVICE "io.wakivo.power.test"
 #else
 #define SERVICE "io.wakivo.power"

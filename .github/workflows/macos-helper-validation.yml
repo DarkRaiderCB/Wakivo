@@ -20,6 +20,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
+      - name: Verify real pmset changes and crash recovery
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --no-project --python 3.13 scripts/macos-trust/live.py
       - name: Test XPC and recovery, then install and remove the idle production helper
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}

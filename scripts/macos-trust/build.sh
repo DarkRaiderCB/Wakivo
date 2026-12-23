@@ -20,6 +20,7 @@ build() {
 variant=${2:-}
 case "$variant" in
     other) build client -DWAKIVO_TEST -DDIFFERENT_BUILD;;
+    live) build helper -DWAKIVO_LIVE_CI; build client -DWAKIVO_TEST;;
     ci)
         build helper -DWAKIVO_TEST
         build client -DWAKIVO_TEST

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 import threading
+import time
 
 _UNIT_SECONDS = {"s": 1, "m": 60, "h": 3600, "d": 86400}
 _TOKEN = re.compile(r"(\d+(?:\.\d+)?)([smhd]?)")
@@ -45,14 +46,42 @@ class TimerTrigger:
     def __init__(self, seconds: float) -> None:
         self.seconds = seconds
         self.description = f"for {format_duration(seconds)}"
-        self._stop = threading.Event()
+        self._condition = threading.Condition()
+        self._done = False
+        self._deadline = None
+
+    def arm(self):
+        with self._condition:
+            if self._deadline is None:
+                self._deadline = time.monotonic() + self.seconds
+            return self._deadline
+
+    def extend(self, seconds):
+        with self._condition:
+            if self._done or self.arm() <= time.monotonic():
+                raise ValueError("Timer expired")
+            if not 0 < seconds <= threading.TIMEOUT_MAX - self.seconds:
+                raise ValueError("Extension outside timer range")
+            self.seconds += seconds
+            self.description = f"for {format_duration(self.seconds)}"
+            self._deadline += seconds
+            self._condition.notify_all()
+            return self._deadline
 
     def wait(self) -> int:
-        self._stop.wait(self.seconds)
+        with self._condition:
+            while not self._done:
+                remaining = self.arm() - time.monotonic()
+                if remaining <= 0:
+                    self._done = True
+                    break
+                self._condition.wait(min(remaining, threading.TIMEOUT_MAX))
         return 0
 
     def cancel(self) -> None:
-        self._stop.set()
+        with self._condition:
+            self._done = True
+            self._condition.notify_all()
 
 
 class IndefiniteTrigger:

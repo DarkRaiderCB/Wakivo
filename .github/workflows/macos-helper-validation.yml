@@ -23,3 +23,7 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: uv run --no-project --python 3.13 scripts/macos-trust/runner.py
+      - name: Run Wakivo regression suite
+        run: |
+          uv sync --all-extras --python 3.13
+          uv run --no-sync pytest -ra

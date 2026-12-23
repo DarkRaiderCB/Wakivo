@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .backends import Backend, Wants, get_backend
-from .triggers import Trigger
+from .triggers import Trigger, TimerTrigger
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,8 @@ class HoldController:
             # countdown is meaningless for them anyway.
             seconds = getattr(trigger, "seconds", None)
             self._ends_at = time.monotonic() + seconds if seconds else None
+            if isinstance(trigger, TimerTrigger):
+                self._ends_at = trigger.arm()
             self._thread = threading.Thread(
                 target=self._wait_then_release,
                 args=(trigger,),
@@ -66,6 +68,13 @@ class HoldController:
             )
             self._thread.start()
 
+        self._notify()
+
+    def extend(self, seconds: float) -> None:
+        with self._lock:
+            if not isinstance(self._trigger, TimerTrigger):
+                raise ValueError("A running timer is required")
+            self._ends_at = self._trigger.extend(seconds)
         self._notify()
 
     def stop(self) -> None:

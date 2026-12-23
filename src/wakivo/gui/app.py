@@ -11,6 +11,7 @@ HoldController, which is the same path the CLI takes to the same backends.
 
 from __future__ import annotations
 
+import json
 import sys
 import threading
 from contextlib import contextmanager
@@ -18,7 +19,9 @@ from contextlib import contextmanager
 from ..backends import BackendError, Wants
 from ..session import HoldController
 from ..triggers import IndefiniteTrigger, TimerTrigger
-from . import icon as artwork
+from . import control, icon as artwork
+from .policy import Policy, save
+from .power import scope
 
 DURATIONS: tuple[tuple[str, int], ...] = (
     ("15 minutes", 15 * 60),
@@ -43,9 +46,14 @@ class TrayApp:
         self._pystray = pystray
         # backend is injectable so tests can drive the menu without touching
         # real power state.
-        self._controller = HoldController(backend=backend, on_change=self._refresh)
+        self.changed = threading.Event()
+        self.default = 3600
+        self.policy = Policy()
+        self._controller = HoldController(backend=backend, on_change=self._changed)
         self._keep_display = False
         self._choice: int | str | None = None
+        self._warning = None
+        self.power_ready = False
         self._error: str | None = None
         self._stopping = threading.Event()
         # What the tray is currently showing, so _refresh can skip work.
@@ -85,9 +93,20 @@ class TrayApp:
             )
         )
 
+        extra = []
+        if sys.platform == "darwin":
+            extra = [
+                item(lambda _: f"Start ({_humanize(self.default)})", self._default),
+                item("Custom duration…", self._custom),
+                item("Session settings…", self._settings),
+                item("Check for updates…", self._updates),
+            ]
         return menu(
             item(lambda _: self._status_text(), None, enabled=False),
             menu.SEPARATOR,
+            *extra,
+            item(lambda _: self._warning or "Notice", None, enabled=False,
+                 visible=lambda _: bool(self._warning)),
             item("Keep awake for", durations),
             item(
                 "Keep awake until I quit",
@@ -116,6 +135,8 @@ class TrayApp:
         status = self._controller.status()
         if not status.active:
             return "Not holding, this computer sleeps normally"
+        if self.policy.closed and not self.power_ready:
+            return "Keep lid open. Checking power settings…"
         if status.remaining is not None:
             return f"Awake, {_humanize(status.remaining)} left"
         return "Awake, until you quit"
@@ -124,6 +145,75 @@ class TrayApp:
         return self._controller.status().active
 
     # -- actions ------------------------------------------------------------
+
+    def _changed(self):
+        if not self._is_active() or not self.policy.closed:
+            self.power_ready = False
+        self.changed.set()
+        self._refresh()
+
+    def warn(self, message):
+        if _defer_to_main_thread(self.warn, message):
+            return
+        self._warning = message
+        self._refresh()
+
+    def remote(self, line):
+        if scope(self.policy) and line.split()[:1] in (["start"], ["extend"]):
+            raise ValueError("Start or change protected sessions from the menu bar")
+        match line.split():
+            case ["status"]:
+                pass
+            case ["start"]:
+                self._default()
+            case ["start", value]:
+                self._hold_for(control.duration(value))()
+            case ["extend", value]:
+                seconds = control.duration(value)
+                self._controller.extend(seconds)
+                self._choice = None
+                self._refresh()
+            case ["stop"]:
+                self._stop()
+            case _:
+                raise ValueError("Use start [TIME], extend TIME, status or stop")
+        if self._error:
+            raise ValueError(self._error)
+        result = self._status_text()
+        if self._warning:
+            result += f" ({self._warning})"
+        return result
+
+    def _default(self, icon=None, item=None):
+        self._hold_for(self.default)()
+
+    def _custom(self, icon=None, item=None):
+        from . import dialogs
+        try:
+            seconds = dialogs.custom()
+            if seconds:
+                self._hold_for(seconds)()
+        except ValueError as error:
+            dialogs.dialog("Invalid duration", str(error))
+
+    def _settings(self, icon=None, item=None):
+        from . import dialogs, recovery
+        try:
+            result = dialogs.preferences(self.default, self.policy)
+            if result:
+                seconds, policy = result
+                save(recovery.PREFS, {"default": seconds, "policy": vars(policy)})
+                self.default, self.policy = seconds, policy
+                self._shown = None
+                self._changed()
+        except (ValueError, OSError) as error:
+            dialogs.dialog("Settings unchanged", str(error))
+
+    def _updates(self, icon=None, item=None):
+        from .dialogs import dialog
+        def check():
+            _defer_to_main_thread(dialog, "Wakivo releases", control.release_message())
+        threading.Thread(target=check, daemon=True).start()
 
     def _hold_for(self, seconds: int):
         def action(_icon=None, _item=None) -> None:
@@ -171,6 +261,7 @@ class TrayApp:
 
     def _quit(self, _icon=None, _item=None) -> None:
         self._controller.stop()
+        self._stopping.set()
         self._icon.stop()
 
     # -- plumbing -----------------------------------------------------------
@@ -217,7 +308,7 @@ class TrayApp:
         ink = _ink()
         # Everything the menu renders, so a checkbox change is not missed just
         # because the status line happens to read the same.
-        shown = (active, self._status_text(), self._keep_display, self._choice)
+        shown = (active, self._status_text(), self._keep_display, self._choice, self._warning)
 
         try:
             if (active, ink) != self._shown_icon:
@@ -272,11 +363,34 @@ class TrayApp:
         threading.Thread(target=self._tick, name="wakivo-tick", daemon=True).start()
         _use_accessory_activation_policy()
         _release_own_console()
+        monitor = observer = None
+        if sys.platform == "darwin":
+            from . import lid, recovery
+            observer = lid.Observer(self.changed)
+            try:
+                observer.start()
+            except (OSError, AttributeError):
+                self.warn("Lid notifications unavailable. Using polling.")
+            try:
+                if recovery.PREFS.exists():
+                    data = json.loads(recovery.PREFS.read_text())
+                    self.default = control.duration(str(data["default"]))
+                    self.policy = Policy(**data["policy"])
+            except (OSError, KeyError, ValueError, TypeError):
+                self.warn("Check session settings")
+            monitor = threading.Thread(target=recovery.Monitor(self).run, daemon=True)
+            monitor.start()
+            threading.Thread(target=control.serve, args=(self,), daemon=True).start()
         try:
             self._icon.run(setup=self._on_ready)
         finally:
             self._stopping.set()
+            self.changed.set()
             self._controller.stop()
+            if observer:
+                observer.close()
+            if monitor:
+                monitor.join(timeout=10)
 
 
 def _defer_to_main_thread(callback, *args) -> bool:

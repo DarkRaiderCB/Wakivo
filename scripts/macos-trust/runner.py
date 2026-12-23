@@ -120,6 +120,31 @@ def exercise():
     check("daemon crash recovery", not (BASE / "pending.json").exists())
 
 
+def production_status(folder):
+    """Exercise the real wheel and installer, without requesting any power changes."""
+    base = BASE.with_name("io.wakivo.power")
+    job = PLIST.with_name("io.wakivo.power.plist")
+    if base.exists() or job.exists():
+        raise RuntimeError("Unexpected existing installation")
+    kit = folder / "kit"
+    subprocess.run(["uv", "build", "--wheel", "--out-dir", folder], check=True, timeout=90)
+    wheel, = folder.glob("*.whl")
+    subprocess.run(["uv", "run", "--no-project", "--isolated", "--with", str(wheel),
+                    "--python", "3.13", "python", "-I", "-m", "wakivo.native", kit],
+                   check=True, timeout=90)
+    installer = kit / "install.sh"
+    sudo("/bin/sh", installer, "install")
+    try:
+        subprocess.run([base / "client", "status"], check=True, timeout=20)
+        check("production service rejects another account",
+              sudo("-u", USER, base / "client", "status", check=False).returncode == 20)
+        check("production service remained idle", not (base / "pending.json").exists())
+    finally:
+        sudo("/bin/sh", installer, "remove")
+    check("wheel installer removed production job", not base.exists() and not job.exists()
+          and sudo(CTL, "print", "system/io.wakivo.power", check=False).returncode != 0)
+
+
 def main(folder):
     uid = pwd.getpwnam(USER).pw_uid
     check("non-root test account", uid > 0 and uid != os.getuid())
@@ -178,3 +203,4 @@ if __name__ == "__main__":
         raise SystemExit("Requires a GitHub-hosted macOS push job")
     with tempfile.TemporaryDirectory() as temp:
         main(Path(temp))
+        production_status(Path(temp))

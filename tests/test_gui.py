@@ -284,3 +284,77 @@ def test_the_app_icon_is_visually_centred() -> None:
     centre_y = (min(ys) + max(ys)) / 2
     assert abs(centre_x - 128) <= 2, f"horizontally off centre: {centre_x}"
     assert abs(centre_y - 128) <= 2, f"vertically off centre: {centre_y}"
+
+
+def test_remote_timer_extends_without_releasing(app):
+    assert "Awake" in app.remote("start 1h")
+    assert "Awake" in app.remote("extend 15m")
+    assert 4495 < app._controller.status().remaining <= 4500
+    assert app._controller._backend.calls == ["acquire"]
+    assert "Not holding" in app.remote("stop")
+    with pytest.raises(ValueError):
+        app.remote("extend 1m")
+    app._hold_open_ended()
+    with pytest.raises(ValueError):
+        app.remote("extend 1m")
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS socket")
+def test_cli_socket_roundtrip(app, monkeypatch, capsys):
+    import threading
+    import tempfile
+    from pathlib import Path
+    from wakivo.cli import main
+    from wakivo.gui import control
+
+    with tempfile.TemporaryDirectory(dir="/tmp") as private:
+        path = Path(private) / "gui.sock"
+        monkeypatch.setattr(control, "endpoint", lambda: path)
+        server = threading.Thread(target=control.serve, args=(app,), daemon=True)
+        server.start()
+        try:
+            assert wait_until(path.exists)
+            results = []
+            def commands():
+                for args in (["start", "2m"], ["extend", "1m"], ["status"], ["stop"]):
+                    results.append(main(["gui", *args]))
+            worker = threading.Thread(target=commands, daemon=True)
+            worker.start()
+            assert wait_until(lambda: not worker.is_alive())
+            assert results == [0, 0, 0, 0]
+            assert "3m left" in capsys.readouterr().out
+        finally:
+            app._stopping.set()
+            server.join(timeout=3)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS dialogs")
+def test_settings_and_custom_duration(app, monkeypatch, tmp_path):
+    from wakivo.gui import dialogs, recovery
+    import json
+
+    def accept(title, message, fields):
+        result = {k: v for k, (_, v) in fields.items()}
+        if "default" in result:
+            result.update(default="2h", stop_at="15")
+        else:
+            result["duration"] = "1d 2h 3m"
+        return result
+
+    monkeypatch.setattr(dialogs, "dialog", accept)
+    monkeypatch.setattr(recovery, "PREFS", tmp_path / "settings.json")
+    app._settings()
+    assert json.loads(recovery.PREFS.read_text())["policy"]["stop_at"] == 15
+    app._default()
+    assert 7195 < app._controller.status().remaining <= 7200
+    app._custom()
+    assert 93775 < app._controller.status().remaining <= 93780
+
+
+def test_remote_cannot_authorize_a_power_lease(app):
+    from wakivo.gui.policy import Policy
+    app.policy = Policy(closed=True)
+    for command in ("start", "start 1m", "extend 1m"):
+        with pytest.raises(ValueError, match="menu bar"):
+            app.remote(command)
+    assert not app._is_active()

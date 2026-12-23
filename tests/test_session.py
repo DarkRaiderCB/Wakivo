@@ -177,3 +177,18 @@ def test_a_failing_backend_leaves_the_controller_idle() -> None:
         controller.start(IndefiniteTrigger())
 
     assert not controller.status().active
+
+
+def test_extension_moves_actual_expiration_without_reacquiring():
+    backend = FakeBackend()
+    controller = HoldController(backend)
+    controller.start(TimerTrigger(0.2), Wants(display=True))
+    try:
+        controller.extend(0.5)
+        time.sleep(0.3)
+        assert controller.status().display and controller.status().active
+        assert backend.calls == ["acquire"]
+        assert wait_until(lambda: not controller.status().active)
+        assert backend.calls == ["acquire", "release"]
+    finally:
+        controller.stop()

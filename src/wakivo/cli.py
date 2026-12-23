@@ -26,6 +26,7 @@ def build_parser() -> argparse.ArgumentParser:
         prog="wakivo",
         description="Keep this machine awake for as long as a task actually runs.",
         epilog=(
+            "  wakivo gui {start [TIME],extend TIME,status,stop}  control macOS tray\n"
             "examples:\n"
             "  wakivo -- uv run train.py     hold until the command exits\n"
             "  wakivo --pid 41823            hold until that process exits\n"
@@ -97,6 +98,9 @@ def choose_trigger(args: argparse.Namespace, command: list[str]) -> Trigger:
 
 def main(argv: list[str] | None = None) -> int:
     options, command = split_command(list(sys.argv[1:] if argv is None else argv))
+    if options[:1] == ["gui"] and not command:
+        from .gui.control import client
+        return client(options[1:])
     args = build_parser().parse_args(options)
 
     try:

@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from .backends import Backend, Wants, get_backend
-from .triggers import Trigger
+from .triggers import Trigger, TimerTrigger
 
 
 @dataclass(frozen=True)
@@ -29,6 +29,7 @@ class Status:
     display: bool = False
     remaining: float | None = None
     """Seconds left, when the hold is time-bounded. None means open-ended."""
+    generation: int = 0
 
 
 class HoldController:
@@ -44,6 +45,7 @@ class HoldController:
         self._thread: threading.Thread | None = None
         self._wants = Wants()
         self._ends_at: float | None = None
+        self._generation = 0
 
     def start(self, trigger: Trigger, wants: Wants | None = None) -> None:
         """Take a hold, replacing any hold already running."""
@@ -52,12 +54,15 @@ class HoldController:
 
         with self._lock:
             self._backend.acquire(wants, f"wakivo: {trigger.description}")
+            self._generation += 1
             self._trigger = trigger
             self._wants = wants
             # Timer triggers know how long they run; nothing else does, and a
             # countdown is meaningless for them anyway.
             seconds = getattr(trigger, "seconds", None)
             self._ends_at = time.monotonic() + seconds if seconds else None
+            if isinstance(trigger, TimerTrigger):
+                self._ends_at = trigger.arm()
             self._thread = threading.Thread(
                 target=self._wait_then_release,
                 args=(trigger,),
@@ -66,6 +71,13 @@ class HoldController:
             )
             self._thread.start()
 
+        self._notify()
+
+    def extend(self, seconds: float) -> None:
+        with self._lock:
+            if not isinstance(self._trigger, TimerTrigger):
+                raise ValueError("A running timer is required")
+            self._ends_at = self._trigger.extend(seconds)
         self._notify()
 
     def stop(self) -> None:
@@ -94,6 +106,7 @@ class HoldController:
                 description=self._trigger.description,
                 display=self._wants.display,
                 remaining=remaining,
+                generation=self._generation,
             )
 
     def _wait_then_release(self, trigger: Trigger) -> None:

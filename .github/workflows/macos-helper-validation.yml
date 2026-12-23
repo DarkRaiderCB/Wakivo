@@ -1,0 +1,38 @@
+name: macOS helper validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/macos-helper-validation]
+permissions:
+  contents: read
+jobs:
+  helper:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
+      - name: Validate PyPI tools, upgrade, launcher and uninstall
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --no-project --python 3.13 scripts/macos-trust/package_cycle.py
+      - name: Verify real pmset changes and crash recovery
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --no-project --python 3.13 scripts/macos-trust/live.py
+      - name: Test XPC and recovery, then install and remove the idle production helper
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+        run: uv run --no-project --python 3.13 scripts/macos-trust/runner.py
+      - name: Run Wakivo regression suite
+        run: |
+          uv sync --all-extras --python 3.13
+          uv run --no-sync pytest -ra

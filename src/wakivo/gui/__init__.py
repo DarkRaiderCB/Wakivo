@@ -64,6 +64,9 @@ def _manage(args: argparse.Namespace) -> int:
 
     try:
         if args.uninstall:
+            if sys.platform == "darwin":
+                from .recovery import remove_agent
+                remove_agent()
             removed = uninstall()
             for path in removed:
                 print(f"removed {path}")

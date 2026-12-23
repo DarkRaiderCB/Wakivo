@@ -10,7 +10,7 @@ import sys
 
 def approval(directory):
     manifest = bytearray()
-    for name in ("client", "helper", "install.sh"):
+    for name in ("client", "helper", "recover", "install.sh"):
         digest = hashlib.sha256((directory / name).read_bytes()).hexdigest()
         manifest.extend(f"{digest}  {name}\n".encode("ascii"))
     return hashlib.sha256(manifest).hexdigest()
@@ -24,7 +24,7 @@ def main():
         parser.error("Build as a regular user on macOS")
     dest.mkdir(mode=0o700)
     source = Path(__file__).resolve().parent
-    for name in ("helper", "client"):
+    for name in ("helper", "client", "recover"):
         target = dest / name
         subprocess.run([
             "/usr/bin/clang", "-O2", "-Wall", "-Werror", "-fobjc-arc", "-fblocks",

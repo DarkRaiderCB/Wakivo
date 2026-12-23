@@ -1,4 +1,4 @@
-// Included only by the daemon. No command, filename or original setting is supplied by a client.
+// Included by the daemon and standalone recovery tool. No command, filename or original setting is supplied by a client.
 #include <sys/stat.h>
 
 static NSDictionary *loadState(NSString *path) {

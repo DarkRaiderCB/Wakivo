@@ -9,13 +9,13 @@ case "$2" in ''|*[!a-f0-9]*) exit 1;; esac
 [ "${#2}" = 64 ] || exit 1
 cd "$1"
 stage=$(mktemp -d /private/var/root/wakivo.XXXXXXXX)
-trap 'rm -f "$stage/client" "$stage/helper" "$stage/install.sh"; rmdir "$stage"' EXIT
-for name in client helper install.sh; do
+trap 'rm -f "$stage/client" "$stage/helper" "$stage/recover" "$stage/install.sh"; rmdir "$stage"' EXIT
+for name in client helper recover install.sh; do
     [ -f "$name" ] && [ ! -L "$name" ] || exit 1
     /usr/bin/install -o root -g wheel -m 500 "$name" "$stage/$name"
 done
 cd "$stage"
-manifest=$(shasum -a 256 client helper install.sh)
+manifest=$(shasum -a 256 client helper recover install.sh)
 digest=$(printf '%s\n' "$manifest" | shasum -a 256)
 if [ "${digest%% *}" != "$2" ]; then
     echo 'Staged files differ from the approved kit.' >&2

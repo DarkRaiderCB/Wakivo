@@ -259,7 +259,7 @@ def approved_hash(kit):
     manifest = b"".join(
         hashlib.sha256((kit / name).read_bytes()).hexdigest().encode() +
         b"  " + name.encode() + b"\n"
-        for name in ("client", "helper", "install.sh")
+        for name in ("client", "helper", "recover", "install.sh")
     )
     return hashlib.sha256(manifest).hexdigest()
 
@@ -287,7 +287,7 @@ def production_status(folder):
         return (not base.exists() and not job.exists() and
                 sudo(CTL, "print", "system/io.wakivo.power", check=False).returncode != 0)
 
-    for name in ("client", "helper", "install.sh"):
+    for name in ("client", "helper", "recover", "install.sh"):
         target = kit / name
         original = target.read_bytes()
         try:
@@ -344,6 +344,28 @@ def production_status(folder):
         remove()
     check("wheel installer removed production job", not base.exists() and not job.exists()
           and sudo(CTL, "print", "system/io.wakivo.power", check=False).returncode != 0)
+
+    stage(approved, required=True)
+    rescue = base / "recover"
+    journal = base / "pending.json"
+    try:
+        check("emergency tool restricted to root", rescue.stat().st_uid == 0 and
+              rescue.stat().st_mode & 0o777 == 0o500 and not os.access(rescue, os.X_OK))
+        check("emergency tool refuses unknown operation",
+              sudo(rescue, "--unknown", check=False).returncode == 2)
+        for data in ('{', '{"sleep":false}', '{"unknown":0}', '{"sleep":2}'):
+            fixture.write_text(data)
+            install(fixture, journal, "600")
+            check("emergency tool preserves invalid journal",
+                  sudo(rescue, "--restore-and-remove", check=False).returncode == 1
+                  and sudo("/bin/cat", journal).stdout == data and job.exists())
+            sudo("/bin/rm", journal)
+        sudo(rescue, "--status")
+        sudo(rescue, "--restore-and-remove")
+        check("emergency utility removed active production job", absent())
+    finally:
+        if base.exists() and not journal.exists():
+            remove()
 
 
 def main(folder):

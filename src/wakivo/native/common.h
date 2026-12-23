@@ -17,7 +17,7 @@
 enum { Sleep = 1, Eco = 2, Both = 3 };
 
 // Trust only the locally approved executable in the root-controlled directory.
-static int requireBuild(xpc_connection_t peer, NSString *path) {
+static inline int requireBuild(xpc_connection_t peer, NSString *path) {
     SecStaticCodeRef code = NULL;
     CFDictionaryRef info = NULL;
     NSURL *url = [NSURL fileURLWithPath:path];

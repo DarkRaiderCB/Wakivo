@@ -83,7 +83,7 @@ def cycle(root):
           and released != "wakivo " + candidate)
     run(python, "-I", "-m", "wakivo.native", root / "kit")
     check("upgraded tool builds native kit without installation",
-          all((root / "kit" / item).is_file() for item in ("client", "helper", "install.sh")))
+          all((root / "kit" / item).is_file() for item in ("client", "helper", "recover", "install.sh")))
     no_helper()
     run(gui, "--install")
     # Check the installed bytes outside the bundle. Only the interpreter is signed.

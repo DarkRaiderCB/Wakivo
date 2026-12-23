@@ -39,7 +39,7 @@ cleanup() {
         cmp -s "$plist" "$base/job.plist" || return 1
         rm "$plist" || return 1
     fi
-    rm -f "$base/client" "$base/helper" "$base/job.plist" "$base/lock" "$base/remove.sh" || return 1
+    rm -f "$base/client" "$base/helper" "$base/recover" "$base/job.plist" "$base/lock" "$base/remove.sh" || return 1
     rmdir "$base" || return 1
     [ ! -e "$base" ] && [ ! -e "$plist" ]
 }
@@ -64,11 +64,12 @@ case "${1:-}" in
         mkdir -m 755 "$base"
         trap rollback EXIT
         trap 'exit 1' HUP INT TERM
-        for name in client helper; do
+        for name in client helper recover; do
             [ -f "$name" ] && [ ! -L "$name" ] || exit 1
             install -o root -g wheel -m 755 "$name" "$base/$name"
             codesign --verify --strict -R="identifier \"$label.$name\"" "$base/$name"
         done
+        chmod 500 "$base/recover"
         install -o root -g wheel -m 500 install.sh "$base/remove.sh"
         cat > "$base/job.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

@@ -132,6 +132,25 @@ def main(folder):
                   result.returncode == 23 and (BASE / "verified-write").exists())
             check("live failed transaction restored",
                   not JOURNAL.exists() and snapshot() == original)
+            # Leave a journal and a real changed timer with no usable daemon,
+            # client or Python tool. Only the emergency binary can restore it.
+            sudo(CTL, "bootout", DOMAIN)
+            check("emergency fixture offline", sudo(CTL, "print", DOMAIN, check=False).returncode != 0)
+            sudo("/bin/rm", BASE / "client", BASE / "helper", BASE / "fail-after-write",
+                 BASE / "verified-write")
+            install(plist, BASE / "job.plist", "644")
+            rescue = BASE / "recover"
+            install(folder / "recover", rescue, "500")
+            fixture = folder / "original.json"
+            fixture.write_text('{"sleep":0}')
+            install(fixture, JOURNAL, "600")
+            sudo(PMSET, "-c", "displaysleep", "60")
+            sudo(rescue, "--status")
+            check("emergency status leaves timer and journal intact",
+                  snapshot() == after and JOURNAL.exists())
+            sudo(rescue, "--restore-and-remove")
+            check("emergency recovery without client or daemon",
+                  snapshot() == original and not BASE.exists() and not PLIST.exists())
     finally:
         sudo(CTL, "bootout", DOMAIN, check=False)
         check("live daemon unloaded", sudo(CTL, "print", DOMAIN, check=False).returncode != 0)

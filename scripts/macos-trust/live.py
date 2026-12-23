@@ -1,4 +1,5 @@
 """Exercise the real settings backend only on disposable GitHub macOS hosts."""
+import json
 import os
 import plistlib
 import re
@@ -142,12 +143,22 @@ def main(folder):
             rescue = BASE / "recover"
             install(folder / "recover", rescue, "500")
             fixture = folder / "original.json"
-            fixture.write_text('{"sleep":0}')
+            fixture.write_text('{"sleep":0,"b.lowpowermode":0}')
             install(fixture, JOURNAL, "600")
             sudo(PMSET, "-c", "displaysleep", "60")
             sudo(rescue, "--status")
             check("emergency status leaves timer and journal intact",
                   snapshot() == after and JOURNAL.exists())
+            check("emergency partial recovery retains unavailable profile",
+                  sudo(rescue, "--restore-and-remove", check=False).returncode == 1
+                  and snapshot() == original and rescue.exists() and PLIST.exists()
+                  and json.loads(sudo("/bin/cat", JOURNAL).stdout) == {"b.lowpowermode": 0})
+            # The timer backend has no battery profile. Replace the synthetic
+            # fixture with a second recorded timer change to exercise retry.
+            fixture.write_text('{"sleep":0}')
+            install(fixture, JOURNAL, "600")
+            sudo(PMSET, "-c", "displaysleep", "60")
+            check("emergency retry starts with changed timer", snapshot() == after)
             sudo(rescue, "--restore-and-remove")
             check("emergency recovery without client or daemon",
                   snapshot() == original and not BASE.exists() and not PLIST.exists())

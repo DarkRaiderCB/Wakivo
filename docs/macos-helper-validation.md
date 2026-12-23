@@ -93,7 +93,7 @@ bootstrap=$(cat scripts/macos-trust/stage.sh)
 printf '%s\n' "$bootstrap"
 ```
 
-The bootstrap copies both binaries and the installer into a root-only
+The bootstrap copies the client, helper, recovery tool and installer into a root-only
 directory. It verifies those copies against the approved digest before
 running the installer. Run only the reviewed text.
 
@@ -116,6 +116,40 @@ The runner does not test a reboot, the interactive approval dialog,
 physical lid events or battery and temperature transitions.
 The helper remains experimental. The [system job](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
 is installed separately from the Python app and does not use SMAppService.
+
+## Emergency recovery
+
+Use this only on a Mac where you installed a kit that includes `recover`.
+Keep the lid open, connect power and quit Wakivo if possible. The tool
+runs independently of Python, the menu app and the daemon. It uses the
+same power settings code and root-owned journal as the helper.
+
+First check how many settings the journal records. This command only reads
+the installation and journal.
+
+```sh
+sudo /Library/PrivilegedHelperTools/io.wakivo.power/recover --status
+```
+
+Zero means there are no recorded changes. If the journal was lost, the
+tool cannot reconstruct the original settings. It never guesses defaults.
+
+To end the session, restore recorded settings and remove the system helper
+and recovery executable, run
+
+```sh
+sudo /Library/PrivilegedHelperTools/io.wakivo.power/recover --restore-and-remove
+```
+
+The tool stops the system job, checks the journal and reads back each
+change. It leaves a setting alone if its value has changed away from the
+one Wakivo applied. If recovery fails, the daemon may be offline. Keep the
+journal and tool in place, reconnect any missing power source and retry.
+If the journal is invalid, stop and inspect the settings manually.
+Check `pmset -g` and `pmset -g custom` before closing the lid.
+
+This command leaves the Python package, launcher, user recovery agent and
+user preferences in place. It does not restore audio, brightness or paused apps.
 
 ## Reproduce the original unprivileged probe
 

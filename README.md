@@ -140,6 +140,10 @@ power profiles with `pmset -g custom`.
 menu app. `wakivo-gui --uninstall` removes the user launcher and recovery
 agent. The native helper has a separate administrator removal step.
 
+If the app or helper stops working, use the [standalone emergency
+tool](docs/macos-helper-validation.md#emergency-recovery). It can restore
+recorded system power changes and remove the helper without Python.
+
 ### Launching it without a terminal
 
 ```sh

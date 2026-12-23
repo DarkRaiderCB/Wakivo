@@ -42,12 +42,28 @@ On some macOS versions XPC drops the message silently. The test verifies
 that the connection reached the listener, the request never reached its
 handler, the state remained unchanged and the approved client still works.
 
-The test build uses a distinct service name and a root-owned file in place
+The simulated build uses a distinct service name and a root-owned file in place
 of live power settings. The matrix exercises bounded sessions, malformed
 requests, competing clients, recovery and client replacement. The production
 check builds a wheel, installs it into an isolated uv environment, builds
 the kit and registers the real daemon. It queries status without requesting
 a power change, then removes the daemon. See the [workflow runs](https://github.com/DarkRaiderCB/Wakivo/actions/workflows/macos-helper-validation.yml).
+
+### Real power changes on hosted runners
+
+[The live test](../scripts/macos-trust/live.py) reads the initial values with
+`pmset`. The hosted Macs we tested expose neither `SleepDisabled` nor a Low
+Power Mode profile. On those machines a CI-only build uses the AC display
+timer, changing it from zero to 60 minutes. The native client skips the
+dialog for this test. The daemon still checks the console user, temperature
+and battery before applying changes.
+
+The test checks the timer and journal after a normal stop, client and daemon
+crashes, invalid input and an injected error after a verified timer write.
+It checks the original value again after unloading the daemon. A fallback
+write cannot turn a failed recovery into a pass. This tests recovery with
+real writes. It cannot establish whether the lid or Low Power Mode settings
+work on a physical Mac.
 
 ## Trust and installation
 
@@ -96,8 +112,8 @@ between writes and hold a worker past the approval deadline. The watchdog
 can revoke approval while a command runs. Restoration still depends on the
 command exiting and the system accepting the original settings.
 
-The runner does not test a reboot, the interactive approval dialog, actual
-`pmset` writes, physical lid events or battery and temperature transitions.
+The runner does not test a reboot, the interactive approval dialog,
+physical lid events or battery and temperature transitions.
 The helper remains experimental. The [system job](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
 is installed separately from the Python app and does not use SMAppService.
 

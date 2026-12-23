@@ -106,6 +106,11 @@ static BOOL setValue(NSString *key, NSNumber *value, int lock) {
 #if defined(WAKIVO_TIMER_CI) && defined(WAKIVO_LIVE_CI)
     if (![key isEqual:@"sleep"]) return NO;
     NSArray *args = @[@"-c", @"displaysleep", value.boolValue ? @"60" : @"0"];
+    if (value.boolValue && !access(BASE "/fail-after-write", F_OK)) {
+        if (pmset(args, lock) && [readSettings()[key] isEqual:@1])
+            saveState(@{key: value}, @BASE "/verified-write");
+        return NO;
+    }
 #else
     NSArray *args = [key isEqual:@"sleep"] ? @[@"-a", @"disablesleep", value.stringValue] :
         @[[@"-" stringByAppendingString:[key substringToIndex:1]],

@@ -89,8 +89,7 @@ def main(folder):
             raise RuntimeError("No safe display timer baseline")
         print("LIVE AC displaysleep 0 to 60 minutes", flush=True)
     if Path("/dev/console").stat().st_uid != os.getuid():
-        print("UNSUPPORTED no console ownership")
-        return
+        raise RuntimeError("UNSUPPORTED no console ownership")
     if BASE.exists() or PLIST.exists() or sudo(CTL, "print", DOMAIN, check=False).returncode == 0:
         raise RuntimeError("Refusing existing job")
     subprocess.run(["sh", "scripts/macos-trust/build.sh", folder, "timer" if timer else "live"], check=True, timeout=60)
@@ -107,6 +106,7 @@ def main(folder):
         install(plist, PLIST, "644")
         sudo(CTL, "bootstrap", "system", PLIST)
         subprocess.run([BASE / "client", "status"], check=True, timeout=15)
+        exercised = False
         for mode in ([1] if timer else [1, 2]):
             after = original.copy()
             if timer:
@@ -122,6 +122,16 @@ def main(folder):
                 continue
             for scenario in ("stop", "client crash", "daemon crash", "invalid input"):
                 exercise(mode, original, after, scenario)
+            exercised = True
+        check("live power change exercised", exercised)
+        if timer:
+            sudo("/usr/bin/touch", BASE / "fail-after-write")
+            result = subprocess.run([BASE / "client", "lease", "1", "45", "1"],
+                                    input=b"x\n", timeout=25)
+            check("live write verified before injected error",
+                  result.returncode == 23 and (BASE / "verified-write").exists())
+            check("live failed transaction restored",
+                  not JOURNAL.exists() and snapshot() == original)
     finally:
         sudo(CTL, "bootout", DOMAIN, check=False)
         check("live daemon unloaded", sudo(CTL, "print", DOMAIN, check=False).returncode != 0)

@@ -2,6 +2,10 @@
 #import <AppKit/AppKit.h>
 #include <poll.h>
 
+#ifdef DIFFERENT_BUILD
+static void dropped(int signo) { _exit(14); }
+#endif
+
 static int request(xpc_connection_t helper, const char *op, unsigned mode,
                    unsigned allowed, unsigned seconds) {
     xpc_object_t message = xpc_dictionary_create_empty();
@@ -9,7 +13,12 @@ static int request(xpc_connection_t helper, const char *op, unsigned mode,
     xpc_dictionary_set_uint64(message, "mode", mode);
     xpc_dictionary_set_uint64(message, "allowed", allowed);
     xpc_dictionary_set_uint64(message, "seconds", seconds);
+#ifdef DIFFERENT_BUILD
+    signal(SIGALRM, dropped);
+    alarm(5);
+#else
     alarm(30);
+#endif
     xpc_object_t reply = xpc_connection_send_message_with_reply_sync(helper, message);
     alarm(0);
     if (xpc_get_type(reply) != XPC_TYPE_DICTIONARY) return 10;

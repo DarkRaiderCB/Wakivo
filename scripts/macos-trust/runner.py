@@ -54,11 +54,31 @@ def wait_for_state(expected, timeout=25):
     raise RuntimeError("Power state did not converge")
 
 
+def trace():
+    events = sudo("/bin/cat", BASE / "trace", check=False).stdout
+    return re.findall(r"^stage (starting|listening|peer|rejected|message|reply)$", events, re.M)
+
+
+def wrong_build(name):
+    # Some versions of XPC silently drop a request failing the peer requirement.
+    # Only accept a timeout if the listener saw that connection, never received
+    # the message and still serves an approved client on both sides of the test.
+    expect(0, "status")
+    before = trace()
+    result = subprocess.run(client("lease", "3", "60", "3", name=name),
+                            input=b"", timeout=15)
+    after = trace()[len(before):]
+    check(f"wrong build exit {result.returncode}, no delivery",
+          result.returncode in (10, 14) and after == ["peer"])
+    wait_for_state(INITIAL)
+    expect(0, "status")
+
+
 def exercise():
     expect(0, "status")
     expect(20, "status", user="daemon")
     expect(20, "status", name="copy")
-    expect(10, "status", name="different")
+    wrong_build("different")
     expect(21, "start")
     expect(21, "unknown")
     expect(0, "status")
@@ -84,6 +104,12 @@ def exercise():
         wait_for_state(dict(INITIAL, sleep=1))
         wait_for_state(INITIAL)
         check("expired lease", proc.communicate("x\n", timeout=10)[0].startswith("ready"))
+    with subprocess.Popen(client("lease", "1", "90", "1"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as proc:
+        wait_for_state(dict(INITIAL, sleep=1))
+        wait_for_state(INITIAL, timeout=20)
+        check("missed heartbeat releases the hold", proc.poll() is None)
+        proc.communicate("x\n", timeout=10)
     with subprocess.Popen(client("lease", "3", "90", "3"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         wait_for_state(dict.fromkeys(INITIAL, 1))
@@ -124,6 +150,12 @@ def main(folder):
         check("system daemon bootstrapped", True)
         try:
             exercise()
+            for version in ("other", "test"):
+                sudo(CTL, "bootout", DOMAIN)
+                install(folder / version / "client", BASE / "client")
+                sudo(CTL, "bootstrap", "system", PLIST)
+                expect(0, "status")
+                check(f"client upgrade or rollback to {version}", True)
         except Exception:
             info = sudo(CTL, "print", DOMAIN, check=False).stdout
             print(re.findall(r"(?:state|last exit code|runs|last terminating signal) = [a-zA-Z0-9 ]+", info)[:6])

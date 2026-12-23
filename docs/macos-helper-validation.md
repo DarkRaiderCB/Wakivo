@@ -67,13 +67,32 @@ remain in the journal until restored or superseded by a manual change.
 
 The simulated daemon records sleep decisions for normal release, lost
 clients, timeouts and daemon restarts. The live CI build cannot issue
-`sleepnow`. A physical test must still confirm that the system daemon can
-read the built-in display with the lid closed and that macOS enters sleep.
+`sleepnow`. The physical tests below cover actual sleep.
 Check sleep and wake events separately from the power settings and screen lock.
 
 Upgrade the menu app and native kit together. The updated app keeps the
 normal end-of-session sleep check for older kits. Those kits cannot request
 sleep on their own after the app crashes.
+
+### Physical validation for 0.2.0
+
+On one Apple silicon laptop running macOS 27.3.1, the menu app kept the
+Mac awake with the lid closed. At timer expiry, it requested sleep. With
+an external display connected, the display stayed active after expiry.
+
+The initial crash test exposed a gap. Restoring the sleep setting left
+the Mac awake for more than seven minutes. With the updated helper, the
+final test terminated the menu app six seconds after lid closure. The
+helper restored the recorded settings in under a second. The system
+recorded software sleep and slept for about 313 seconds. Removing the
+helper left no system job, helper directory or pending journal. The AC
+and battery settings matched the pre-installation snapshot.
+
+The battery test used temporary thresholds around the current charge.
+The thermal test supplied simulated readings only to the menu app and
+verified real Low Power Mode changes. These tests did not exercise actual
+overheating, logout or reboot. Brightness, keyboard backlight, screen lock,
+audio mute and app suspension still need physical verification.
 
 ### Real power changes on hosted runners
 

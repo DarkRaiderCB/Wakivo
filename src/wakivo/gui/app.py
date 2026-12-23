@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from ..backends import BackendError, Wants
 from ..session import HoldController
 from ..triggers import IndefiniteTrigger, TimerTrigger
-from . import control, icon as artwork
+from . import control, icon as artwork, shortcut
 from .policy import Policy, save
 from .power import scope
 
@@ -48,6 +48,9 @@ class TrayApp:
         # real power state.
         self.changed = threading.Event()
         self.default = 3600
+        self.exit_keys = shortcut.DEFAULT
+        self.glass_lock = False
+        self._managing = False
         self.policy = Policy()
         self._controller = HoldController(backend=backend, on_change=self._changed)
         self._keep_display = False
@@ -93,12 +96,19 @@ class TrayApp:
             )
         )
 
-        extra = []
+        extra, display, settings = [], [], []
         if sys.platform == "darwin":
             extra = [
                 item(lambda _: f"Start ({_humanize(self.default)})", self._default),
                 item("Custom duration…", self._custom),
-                item("Session settings…", self._settings),
+            ]
+            display = [
+                item("◴  Glass timer screen", self._show_saver,
+                     enabled=lambda _: self._can_show_saver()),
+            ]
+            settings = [
+                item("⚙  Session settings…", self._settings),
+                item("Power Helper…", self._helper),
                 item("Check for updates…", self._updates),
             ]
         return menu(
@@ -116,16 +126,14 @@ class TrayApp:
             ),
             item("Stop", self._stop, enabled=lambda _: self._is_active()),
             menu.SEPARATOR,
-            # "Also" on purpose. This is a modifier for the next hold, not a
-            # live state: ticking it while idle changes nothing until a hold
-            # starts, and a bare "Keep display on ☑" sitting above a sleeping
-            # screen reads as a lie.
             item(
                 "Also keep the display on",
                 self._toggle_display,
                 checked=lambda _: self._keep_display,
             ),
+            *display,
             menu.SEPARATOR,
+            *settings,
             item("Quit", self._quit),
         )
 
@@ -196,13 +204,36 @@ class TrayApp:
         except ValueError as error:
             dialogs.dialog("Invalid duration", str(error))
 
+    def _can_show_saver(self):
+        status = self._controller.status()
+        return status.active and status.display and status.remaining != 0
+
+    def _show_saver(self, icon=None, item=None):
+        if self._can_show_saver():
+            from . import saver
+            saver.show(self._controller, self.exit_keys, self.glass_lock)
+
+    def _helper(self, icon=None, item=None):
+        from . import helper
+        if self._managing:
+            return
+        self._managing = True
+        try:
+            helper.manage(self._is_active)
+        finally:
+            self._managing = False
+
     def _settings(self, icon=None, item=None):
         from . import dialogs, recovery
         try:
-            result = dialogs.preferences(self.default, self.policy)
+            result = dialogs.preferences(self.default, self.policy, self.exit_keys, self.glass_lock,
+                                         self._helper)
             if result:
-                seconds, policy = result
-                save(recovery.PREFS, {"default": seconds, "policy": vars(policy)})
+                seconds, policy, keys, guard = result
+                save(recovery.PREFS, {"default": seconds, "policy": vars(policy),
+                                      "glass_exit": keys, "glass_lock": guard})
+                self.glass_lock = guard
+                self.exit_keys = keys
                 self.default, self.policy = seconds, policy
                 self._shown = None
                 self._changed()
@@ -225,6 +256,9 @@ class TrayApp:
         self._start(IndefiniteTrigger(), OPEN_ENDED)
 
     def _start(self, trigger, choice: int | str) -> None:
+        if self._managing:
+            self._error = "Wait for Power Helper setup to finish."
+            return
         # Cleared first: starting the hold notifies, and that refresh would
         # otherwise redraw the menu still showing the previous error.
         self._error = None
@@ -376,6 +410,8 @@ class TrayApp:
                     data = json.loads(recovery.PREFS.read_text())
                     self.default = control.duration(str(data["default"]))
                     self.policy = Policy(**data["policy"])
+                    self.exit_keys = shortcut.validated(data.get("glass_exit"))
+                    self.glass_lock = data.get("glass_lock") is True
             except (OSError, KeyError, ValueError, TypeError):
                 self.warn("Check session settings")
             monitor = threading.Thread(target=recovery.Monitor(self).run, daemon=True)

@@ -16,14 +16,10 @@ def approval(directory):
     return hashlib.sha256(manifest).hexdigest()
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("directory", type=Path)
-    dest = parser.parse_args().directory.resolve()
+def build(dest, source, env=None):
     if sys.platform != "darwin" or os.getuid() == 0:
-        parser.error("Build as a regular user on macOS")
+        raise RuntimeError("Build as a regular user on macOS")
     dest.mkdir(mode=0o700)
-    source = Path(__file__).resolve().parent
     for name in ("helper", "client", "recover"):
         target = dest / name
         subprocess.run([
@@ -31,12 +27,21 @@ def main():
             "-framework", "AppKit", "-framework", "Security", "-framework", "IOKit",
             "-framework", "CoreGraphics",
             str(source / f"{name}.m"), "-o", str(target),
-        ], check=True, timeout=60)
+        ], check=True, env=env, cwd=source, timeout=60)
         subprocess.run([
             "/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
             "--identifier", f"io.wakivo.power.{name}", str(target),
-        ], check=True, timeout=15)
+        ], check=True, env=env, cwd=source, timeout=15)
     shutil.copyfile(source / "install.sh", dest / "install.sh")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("directory", type=Path)
+    dest = parser.parse_args().directory.resolve()
+    if sys.platform != "darwin" or os.getuid() == 0:
+        parser.error("Build as a regular user on macOS")
+    build(dest, Path(__file__).resolve().parent)
     print(f"Built {dest}. Nothing installed.")
     print("Review the kit and retain this SHA-256 separately before approval.")
     print(approval(dest))

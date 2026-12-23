@@ -49,6 +49,21 @@ active and outlined when it is not, so "is it on?" needs no click.
 
 ### macOS sessions
 
+Select **Also keep the display on**, start a session and choose **Glass timer
+screen**. A timed session counts down. **Keep awake until I quit** shows the
+elapsed session time. Glass covers connected displays even after the timer
+ends, without extending the wake request. Press **Control + Shift + G** to
+dismiss it. Choose a different shortcut under **Session settings → Timer**.
+
+Optionally enable **Lock Mac on other keys, clicks or scrolling in Glass**.
+Glass requests a macOS lock when it receives those events, excluding the exit
+shortcut. Pointer movement and modifier keys alone are ignored. Other apps
+and macOS can receive input first. The lock request uses a private macOS API
+and can fail. Lock your Mac with **Control + Command + Q** before walking away.
+
+In **Session settings → Power**, leave both percentages blank to use 40% and
+10% in closed-lid mode. With closed-lid mode off, blank disables each threshold.
+
 Choose **Start** for one hour, or change the default in **Session settings**.
 **Custom duration** accepts combinations such as `1d 2h 30m`. To control
 the running menu app from the same macOS account, use

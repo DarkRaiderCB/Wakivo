@@ -470,6 +470,11 @@ def production_status(folder):
             remove()
 
 
+    subprocess.run(["uv", "run", "--no-project", "--isolated", "--with", str(wheel),
+                    "--python", "3.13", "python", "-I", "scripts/macos-trust/gui_cycle.py"],
+                   check=True, timeout=200)
+
+
 def main(folder):
     uid = pwd.getpwnam(USER).pw_uid
     check("non-root test account", uid > 0 and uid != os.getuid())

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.1
+
+- The macOS menu stays open while you set a timer, change the duration, toggle the display or end a session. You can enter a custom duration directly in the panel.
+- Session settings now verify the helper before enabling closed-lid wake, automatic Low Power Mode and heat protection. Both settings tabs offer installation when the helper is missing.
+- Wakivo checks the helper before starting a saved session that needs it. Ordinary timers and the low-battery stop setting still work without the helper.
+
 ## 0.3.0
 
 - On macOS, `wakivo-gui` creates and opens Wakivo.app. Run it again after upgrading to refresh the launcher. Existing sessions should be stopped before upgrading.

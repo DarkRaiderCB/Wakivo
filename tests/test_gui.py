@@ -352,7 +352,9 @@ def test_settings_and_custom_duration(app, monkeypatch, tmp_path):
     assert 93775 < app._controller.status().remaining <= 93780
 
 
-def test_remote_cannot_authorize_a_power_lease(app):
+def test_remote_cannot_authorize_a_power_lease(app, monkeypatch):
+    from wakivo.native import setup
+    monkeypatch.setattr(setup, "status", lambda: setup.READY)
     from wakivo.gui.policy import Policy
     app.policy = Policy(closed=True)
     for command in ("start", "start 1m", "extend 1m"):
@@ -543,3 +545,110 @@ def test_battery_fields_accept_percent_and_explain_invalid_input(monkeypatch):
     for entry in ("%", "101%", "no"):
         with pytest.raises(ValueError, match="0 to 100"):
             dialogs.preferences(3600, Policy())
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS settings")
+def test_protected_settings_follow_helper_health(monkeypatch):
+    from wakivo.gui import dialogs
+    from wakivo.gui.policy import Policy
+    from wakivo.native import setup
+    dialogs.NSApplication.sharedApplication()
+    def inspect(title, message, fields, callback):
+        manager = dialogs.WakivoHelperAction.alloc().init()
+        controls = {}
+        tabs = dialogs.settings_tabs(fields, controls, manager)
+        assert tabs.numberOfTabViewItems() == 4
+        assert len(manager.rows) == 2
+        for state in (None, setup.ABSENT, setup.READY, setup.BUSY, setup.PENDING, setup.UNKNOWN,
+                      setup.READY, setup.ABSENT):
+            manager.display(state)
+            for key, field in controls.items():
+                needs_helper = key in ("closed", "eco_lid", "eco_at", "thermal")
+                assert bool(field.isEnabled()) == (not needs_helper or state == setup.READY)
+            if state == setup.READY:
+                controls["closed"].setState_(1)
+                controls["eco_at"].setStringValue_("35")
+            if state == setup.ABSENT:
+                assert all(b.title() == "Install Helper…" for _, b in manager.rows)
+                assert not controls["closed"].state()
+                assert not controls["eco_at"].stringValue()
+                assert controls["stop_at"].stringValue() == "12"
+    monkeypatch.setattr(dialogs, "dialog", inspect)
+    dialogs.preferences(3600, Policy(stop_at=12))
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS settings")
+def test_missing_helper_cannot_start_saved_closed_lid_session(app, monkeypatch):
+    from wakivo.gui.policy import Policy
+    from wakivo.native import setup
+    monkeypatch.setattr(setup, "status", lambda: setup.ABSENT)
+    app.policy = Policy(closed=True)
+    app._default()
+    assert not app._is_active()
+    assert "Session not started" in app._status_text()
+    app.policy = Policy(stop_at=10)
+    app._default()
+    assert app._is_active()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS popover")
+def test_panel_allows_multiple_actions_without_closing(app):
+    from wakivo.gui import panel
+    from types import SimpleNamespace
+    panel.A.NSApplication.sharedApplication()
+    menu = app._panel = panel.WakivoPanel.alloc().init().configure(app)
+    original = menu.popover
+    assert original.contentSize().width > 0
+    closes = []
+    menu.popover = SimpleNamespace(performClose_=closes.append)
+    menu.start.performClick_(None)
+    assert app._is_active() and not menu.glass.isEnabled()
+    menu.display.performClick_(None)
+    assert app._controller.status().display and menu.glass.isEnabled()
+    menu.presets[900].performClick_(None)
+    assert app._choice == 900 and "✓" in menu.presets[900].title()
+    menu.custom.setStringValue_("bad")
+    menu.custom_start.performClick_(None)
+    assert "Enter a duration" in menu.note.stringValue() and app._choice == 900
+    menu.custom.setStringValue_("35m")
+    menu.custom_start.performClick_(None)
+    assert app._choice == 2100 and app._controller.status().display
+    menu.indefinite.performClick_(None)
+    assert "stopwatch" in menu.glass.title()
+    menu.end.performClick_(None)
+    assert not app._is_active() and not closes
+    menu.popover = original
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit settings refresh")
+def test_settings_unlock_after_verified_install_without_reopening(monkeypatch):
+    from types import SimpleNamespace
+    from wakivo.gui import dialogs
+    from wakivo.gui.policy import Policy
+    from wakivo.native import setup
+    state = [setup.ABSENT]
+    monkeypatch.setattr(setup, "status", lambda: state[0])
+
+    def inspect(title, message, fields, callback):
+        manager = dialogs.WakivoHelperAction.alloc().init()
+        manager.callback = lambda: state.__setitem__(0, setup.READY)
+        controls = {}
+        tabs = dialogs.settings_tabs(fields, controls, manager)
+
+        def modal():
+            assert wait_until(lambda: manager.state == setup.ABSENT)
+            assert not controls["closed"].isEnabled()
+            manager.rows[0][1].performClick_(None)
+            assert wait_until(lambda: controls["closed"].isEnabled())
+            assert controls["eco_at"].isEnabled()
+            state[0] = setup.UNKNOWN
+            manager.next_check = 0
+            assert wait_until(lambda: not controls["closed"].isEnabled())
+            assert controls["stop_at"].isEnabled()
+            assert tabs.numberOfTabViewItems() == 4
+
+        manager.present(SimpleNamespace(runModal=modal))
+
+    dialogs.NSApplication.sharedApplication()
+    monkeypatch.setattr(dialogs, "dialog", inspect)
+    dialogs.preferences(3600, Policy())

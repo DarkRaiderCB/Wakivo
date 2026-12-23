@@ -83,12 +83,27 @@ def exercise():
     expect(21, "unknown")
     expect(0, "status")
     check("approved caller, wrong UID, copy, wrong build, invalid operations", True)
+    expect(0, "protocol-check")
+    wait_for_state(INITIAL)
+    check("typed messages, duration limits and fixed approval scope",
+          not (BASE / "pending.json").exists())
     with subprocess.Popen(client("lease", "3", "60", "3"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         try:
             wait_for_state(dict.fromkeys(INITIAL, 1))
             expect(24, "status")
             expect(22, "lease", "1", "5", "1")
+            expect(22, "stop")
+            expect(24, "status")
+            wait_for_state(dict.fromkeys(INITIAL, 1))
+            check("non-owner cannot stop a live session", True)
+            for path in (BASE, BASE / "client", BASE / "helper", BASE / "lock",
+                         BASE / "pending.json", PLIST):
+                check(f"client cannot write {path.name}",
+                      sudo("-u", USER, "/bin/test", "-w", path, check=False).returncode == 1)
+            check("journal is private",
+                  sudo("-u", USER, "/bin/test", "-r", BASE / "pending.json",
+                       check=False).returncode == 1)
             proc.stdin.write("1\n")
             proc.stdin.flush()
             wait_for_state(dict(INITIAL, sleep=1))
@@ -127,6 +142,46 @@ def exercise():
     check("daemon crash recovery", not (BASE / "pending.json").exists())
 
 
+def journal_failures(folder):
+    journal = BASE / "pending.json"
+    fixture = folder / "journal"
+    for kind, payload in (("truncated", "{"), ("wrong shape", "[]"),
+                          ("unknown field", '{"unknown":0}'), ("out of range", '{"sleep":7}')):
+        sudo(CTL, "bootout", DOMAIN)
+        fixture.write_text(payload)
+        install(fixture, journal, "600")
+        sudo(CTL, "bootstrap", "system", PLIST)
+        expect(23, "status")
+        expect(23, "lease", "1", "60", "1")
+        wait_for_state(INITIAL)
+        check(f"{kind} journal preserved and session refused",
+              sudo("/bin/cat", journal).stdout == payload)
+        # Remove only the known dummy fixture, then let the recovery timer retry.
+        sudo("/bin/rm", journal)
+        deadline = time.monotonic() + 8
+        while True:
+            result = subprocess.run(client("status"), timeout=10).returncode
+            if result == 0:
+                break
+            if result != 23 or time.monotonic() >= deadline:
+                raise RuntimeError("Recovery remained blocked after fixture removal")
+            time.sleep(0.25)
+
+
+def manual_change(folder):
+    fixture = folder / "manual"
+    with subprocess.Popen(client("lease", "3", "60", "3"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as proc:
+        wait_for_state(dict.fromkeys(INITIAL, 1))
+        fixture.write_text(json.dumps({"sleep": 1, "b.lowpowermode": 1, "c.powermode": 0}))
+        install(fixture, BASE / "simulated.json", "600")
+        proc.communicate("x\n", timeout=10)
+        check("release after manual change", proc.returncode == 0)
+    wait_for_state(INITIAL | {"c.powermode": 0})
+    check("preserved manual setting", not (BASE / "pending.json").exists())
+    install(folder / "initial", BASE / "simulated.json", "600")
+
+
 def disconnected_profile(folder):
     # Disconnect a profile while in Low Power Mode. The missing profile
     # must stay journaled without blocking the higher-priority sleep restore.
@@ -160,8 +215,18 @@ def production_status(folder):
                     "--python", "3.13", "python", "-I", "-m", "wakivo.native", kit],
                    check=True, timeout=90)
     installer = kit / "install.sh"
+    # A missing second file exercises cleanup after staging the first binary.
+    (kit / "helper").rename(kit / "withheld")
+    try:
+        failed = sudo("/bin/sh", installer, "install", check=False)
+        check("partial kit rolled back", failed.returncode != 0 and
+              not base.exists() and not job.exists())
+    finally:
+        (kit / "withheld").rename(kit / "helper")
     sudo("/bin/sh", installer, "install")
     try:
+        check("existing installation protected",
+              sudo("/bin/sh", installer, "install", check=False).returncode != 0)
         subprocess.run([base / "client", "status"], check=True, timeout=20)
         check("production service rejects another account",
               sudo("-u", USER, base / "client", "status", check=False).returncode == 20)
@@ -204,6 +269,8 @@ def main(folder):
                   for path in (PLIST, BASE, BASE / "client", BASE / "helper")))
         try:
             exercise()
+            journal_failures(folder)
+            manual_change(folder)
             disconnected_profile(folder)
             for version in ("other", "test"):
                 sudo(CTL, "bootout", DOMAIN)

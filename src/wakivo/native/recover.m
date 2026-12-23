@@ -37,6 +37,7 @@ static BOOL inspect(void) {
     if (!journal) return NO;
     for (NSString *key in journal) {
         NSNumber *value = journal[key];
+        if ([key isEqual:@"sleepDue"] && !journal[@"sleep"] && validSleepTime(value)) continue;
         if (!valid(key, value) || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() ||
             CFNumberIsFloatType((__bridge CFNumberRef)value) || [value isEqual:@1]) return NO;
     }

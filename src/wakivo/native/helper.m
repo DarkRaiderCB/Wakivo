@@ -62,14 +62,22 @@ static BOOL closedUndocked(void) {
 
 // Only terminal recovery reaches here. The journal lock and the recovering
 // gate exclude another lease until the decision and request are complete.
-static void sleepAfterRestore(int lock) {
-    if (!closedUndocked() || ![readSettings()[@"sleep"] isEqual:@0] || !closedUndocked()) return;
+static BOOL sleepAfterRestore(int lock, BOOL recoveryComplete) {
+    if (!closedUndocked()) return YES;
+    if (!recoveryComplete) return NO;
+    NSNumber *sleep = readSettings()[@"sleep"];
+    if (!sleep) return NO;
+    if (![sleep isEqual:@0] || !closedUndocked()) return YES;
 #ifdef WAKIVO_TEST
+    if (!access(BASE "/fail-sleep", F_OK)) return NO;
     TRACE("sleepnow");
 #elif !defined(WAKIVO_LIVE_CI)
-    if (!pmset(@[@"sleepnow"], lock))
+    if (!pmset(@[@"sleepnow"], lock)) {
         NSLog(@"Wakivo: sleep request was not confirmed");
+        return NO;
+    }
 #endif
+    return YES;
 }
 
 static BOOL approved(xpc_object_t message) {

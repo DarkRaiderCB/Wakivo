@@ -143,11 +143,24 @@ static BOOL safeToContinue(void) {
 }
 #endif
 
-static BOOL update(unsigned mode, int lock, BOOL *restoredSleep) {
+// Metadata, never a pmset key. An old request must not put the Mac to sleep
+// after a later login or a long-delayed profile reconnection.
+static BOOL validSleepTime(id value) {
+    return [value isKindOfClass:NSNumber.class] &&
+           CFGetTypeID((__bridge CFTypeRef)value) == CFNumberGetTypeID() &&
+           !CFNumberIsFloatType((__bridge CFNumberRef)value) && [value longLongValue] > 0;
+}
+
+typedef BOOL (*SleepRequest)(int lock, BOOL recoveryComplete);
+static BOOL update(unsigned mode, int lock, SleepRequest afterRestore) {
     NSMutableDictionary *original = [loadState(@JOURNAL) mutableCopy];
     if (!original) return NO;
     if (!mode && !original.count)
         return unlink(JOURNAL) == 0 || errno == ENOENT;
+    NSNumber *pending = original[@"sleepDue"];
+    if (pending && (mode || original[@"sleep"] || !validSleepTime(pending))) return NO;
+    if (pending && !afterRestore) [original removeObjectForKey:@"sleepDue"];
+    if (!original.count) return unlink(JOURNAL) == 0 || errno == ENOENT;
     if (mode && (!inTime() || !safeToContinue())) return NO;
     NSDictionary *state = readSettings();
     if (!state || !state[@"sleep"]) return NO;
@@ -158,6 +171,7 @@ static BOOL update(unsigned mode, int lock, BOOL *restoredSleep) {
     // A disconnected power source must not prevent restoring system sleep.
     BOOL ok = YES;
     for (NSString *key in original) {
+        if ([key isEqual:@"sleepDue"]) continue;
         if (!valid(key, original[key])) return NO;
         if (!state[key]) ok = NO;
     }
@@ -178,27 +192,33 @@ static BOOL update(unsigned mode, int lock, BOOL *restoredSleep) {
                 ok = NO;
                 continue;
             }
-            if (restoredSleep && [key isEqual:@"sleep"] && [old isEqual:@1] &&
+            if (afterRestore && [key isEqual:@"sleep"] && [old isEqual:@1] &&
                 [original[key] isEqual:@0] && CFGetTypeID((__bridge CFTypeRef)original[key]) == CFNumberGetTypeID())
-                *restoredSleep = YES;
+                original[@"sleepDue"] = @(time(NULL));
             [original removeObjectForKey:key];
             if (!saveState(original, @JOURNAL)) return NO;
         }
+    }
+    if (afterRestore && original[@"sleepDue"]) {
+        double age = difftime(time(NULL), [original[@"sleepDue"] longLongValue]);
+        if (age >= 0 && age < 60) {
+            if (!afterRestore(lock, ok && original.count == 1)) return NO;
+        }
+        [original removeObjectForKey:@"sleepDue"];
+        if (original.count && !saveState(original, @JOURNAL)) return NO;
     }
     if (!original.count && unlink(JOURNAL) && errno != ENOENT) return NO;
     return ok;
 }
 
-static BOOL transaction(unsigned mode, void (*afterRestore)(int)) {
+static BOOL transaction(unsigned mode, SleepRequest afterRestore) {
     applying = mode != 0;
     int fd = open(BASE "/lock", O_CREAT | O_RDWR | O_NOFOLLOW, 0600);
     if (fd < 0) return NO;
 #ifndef WAKIVO_TEST
     currentLock = fd;
 #endif
-    BOOL restoredSleep = NO;
-    BOOL ok = !flock(fd, LOCK_EX | LOCK_NB) && update(mode, fd, &restoredSleep);
-    if (ok && !mode && restoredSleep && afterRestore) afterRestore(fd);
+    BOOL ok = !flock(fd, LOCK_EX | LOCK_NB) && update(mode, fd, afterRestore);
     close(fd);
     return ok;
 }

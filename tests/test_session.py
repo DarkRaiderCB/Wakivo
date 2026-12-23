@@ -52,6 +52,19 @@ def test_starts_idle() -> None:
     assert not controller.status().active
 
 
+def test_only_new_holds_change_generation():
+    controller = HoldController(backend=FakeBackend())
+    try:
+        controller.start(TimerTrigger(90))
+        first = controller.status().generation
+        controller.extend(5)
+        assert controller.status().generation == first
+        controller.start(TimerTrigger(90))
+        assert controller.status().generation != first
+    finally:
+        controller.stop()
+
+
 def test_start_acquires_and_reports_the_hold() -> None:
     backend = FakeBackend()
     controller = HoldController(backend=backend)

@@ -6,7 +6,7 @@ import pytest
 from wakivo.gui import power
 from wakivo.gui.policy import Policy
 
-ACTIVE = SimpleNamespace(status=lambda: SimpleNamespace(active=True, remaining=100000))
+ACTIVE = SimpleNamespace(status=lambda: SimpleNamespace(active=True, remaining=100000, generation=1))
 
 
 class Child:
@@ -20,6 +20,49 @@ class Child:
 
     def kill(self):
         self.killed = True
+
+    def communicate(self, timeout):
+        self.stdin.close()
+        self.stdout.close()
+
+
+def test_same_policy_new_timer_requires_new_consent(monkeypatch):
+    children = []
+    def start(args, **kwargs):
+        children.append((args, Child(b"ready\nnative-release\n")))
+        return children[-1][1]
+    monkeypatch.setattr(power.subprocess, "Popen", start)
+    monkeypatch.setattr(power.select, "select", lambda streams, *a: (streams, [], []))
+    lease = power.Lease()
+    status = SimpleNamespace(active=True, remaining=20, generation=1)
+    controller = SimpleNamespace(status=lambda: status)
+    lease.update(Policy(closed=True), {"sleep"}, controller)
+    status.generation, status.remaining = 2, 120
+    lease.update(Policy(closed=True), {"sleep"}, controller)
+    assert [args[3] for args, _ in children] == ["20", "120"]
+    assert children[0][1].stdin.closed
+    assert lease.close()
+
+
+def test_pending_consent_cannot_carry_over(monkeypatch):
+    child = Child()
+    status = SimpleNamespace(active=True, remaining=20, generation=1)
+    def start(*args, **kwargs):
+        status.generation += 1
+        return child
+    monkeypatch.setattr(power.subprocess, "Popen", start)
+    lease = power.Lease()
+    with pytest.raises(power.SessionChanged):
+        lease.update(Policy(closed=True), {"sleep"}, SimpleNamespace(status=lambda: status))
+    assert child.killed and lease.child is None
+
+
+def test_failed_native_release_is_not_success():
+    lease = power.Lease()
+    lease.child = Child()
+    lease.child.wait = lambda timeout: 23
+    with pytest.raises(power.RecoveryPending):
+        lease.close()
 
 
 def test_native_consent_scope_and_heartbeat(monkeypatch):

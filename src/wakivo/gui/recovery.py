@@ -44,10 +44,29 @@ def install_agent():
 def remove_agent():
     if JOURNAL.exists():
         raise OSError("Restore pending settings before uninstalling")
-    if AGENT.exists():
-        subprocess.run(["/bin/launchctl", "bootout", f"gui/{os.getuid()}/{LABEL}"],
-                       timeout=5, stderr=subprocess.DEVNULL)
-        AGENT.unlink()
+    domain = f"gui/{os.getuid()}"
+    target = f"{domain}/{LABEL}"
+
+    def launch(action, name):
+        try:
+            return subprocess.run(["/bin/launchctl", action, name], timeout=5,
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+        except subprocess.TimeoutExpired as error:
+            raise OSError("Recovery agent check timed out") from error
+
+    missing = launch("print", f"{target}.absent.{os.getpid()}")
+    if missing <= 0 or launch("print", domain):
+        raise OSError("Cannot verify the login session")
+    state = launch("print", target)
+    if state == 0:
+        if launch("bootout", target):
+            raise OSError("Could not unload the recovery agent")
+        state = launch("print", target)
+    if state != missing or launch("print", domain):
+        raise OSError("Recovery agent removal unconfirmed")
+    if JOURNAL.exists():
+        raise OSError("Restore pending settings before uninstalling")
+    AGENT.unlink(missing_ok=True)
 
 
 def acquire():
@@ -189,9 +208,13 @@ class Monitor:
                         self.step(self.app.policy, active)
                     elif active and self.app.policy != Policy():
                         self.app._controller.stop()
+                except power.SessionChanged:
+                    self.app.changed.set()
                 except Exception as error:
                     self.app._controller.stop()
-                    if str(error) != "Screen lock failed":
+                    if isinstance(error, power.RecoveryPending):
+                        self.app.warn("Power restoration or sleep request unconfirmed. Check your Mac.")
+                    elif str(error) != "Screen lock failed":
                         self.app.warn("Settings failed. Check native helper and recovery.")
                     self.retry = time.monotonic() + 60
                     try:

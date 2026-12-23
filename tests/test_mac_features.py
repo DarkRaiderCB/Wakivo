@@ -165,6 +165,35 @@ def test_confirmed_restore_respects_manual_changes(tmp_path):
     assert state["screen"] == 0.3
 
 
+@pytest.mark.parametrize("results, success", [
+    ([113, 0, 0, 0, 113, 0], True),   # unloaded and confirmed absent
+    ([113, 0, 113, 0], True),          # already unloaded
+    ([113, 0, 0, 1], False),          # bootout refused
+    ([113, 0, 0, 0, 0], False),       # job still loaded
+    ([113, 0, 0, 0, 5], False),       # print error, not "missing"
+    ([113, 0, 0, 0, 113, 1], False),  # domain vanished
+])
+def test_uninstall_verifies_agent_removal(tmp_path, monkeypatch, results, success):
+    import subprocess
+    from wakivo.gui import recovery as r
+    agent = tmp_path / "agent.plist"
+    agent.write_bytes(b"preserve")
+    monkeypatch.setattr(r, "AGENT", agent)
+    monkeypatch.setattr(r, "JOURNAL", tmp_path / "pending")
+    monkeypatch.setattr(r.os, "getuid", lambda: 501, raising=False)
+    codes = iter(results)
+    monkeypatch.setattr(r.subprocess, "run", lambda args, **kwargs:
+                        subprocess.CompletedProcess(args, next(codes)))
+    if success:
+        r.remove_agent()
+        assert not agent.exists()
+    else:
+        with pytest.raises(OSError):
+            r.remove_agent()
+        assert agent.read_bytes() == b"preserve"
+    assert list(codes) == []
+
+
 def test_agent_bootstrap_in_isolated_home(tmp_path, monkeypatch):
     import os
     import plistlib

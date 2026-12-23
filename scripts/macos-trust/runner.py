@@ -262,11 +262,38 @@ def disconnected_profile(folder):
         check("incomplete restoration reported", proc.returncode == 23)
     wait_for_state({"sleep": 0, "c.powermode": 2})
     expect(23, "status")
+    check("sleep decision retained during partial recovery",
+          "sleepDue" in json.loads(sudo("/bin/cat", BASE / "pending.json").stdout)
+          and trace().count("sleepnow") == 7)
+    sudo(CTL, "kill", "SIGKILL", DOMAIN)
+    expect(23, "status")
     fixture.write_text(json.dumps(INITIAL | {"b.lowpowermode": 1}))
     install(fixture, BASE / "simulated.json", "600")
     wait_for_state(INITIAL)
-    expect(0, "status")
+    check_requests("deferred after daemon restart", 8)
     check("retried disconnected profile", not (BASE / "pending.json").exists())
+
+
+def failed_sleep(folder):
+    marker = BASE / "fail-sleep"
+    journal = BASE / "pending.json"
+    for reopen in (False, True):
+        sudo("/usr/bin/touch", marker)
+        try:
+            result = subprocess.run(client("lease", "1", "60", "1"), input=b"x\n",
+                                    capture_output=True, timeout=15)
+            check("failed sleep reported", result.returncode == 23 and
+                  b"native-release" not in result.stdout and journal.exists())
+            wait_for_state(INITIAL)
+            expect(23, "status")
+            expect(23, "lease", "1", "60", "1")
+            if reopen:
+                hardware(folder, lid="open")
+        finally:
+            sudo("/bin/rm", "-f", marker)
+        check_requests("cancel after lid opens" if reopen else "retry after failure", 9)
+        check("sleep journal cleared", not journal.exists())
+    hardware(folder)
 
 
 def interrupted_transaction():
@@ -473,7 +500,7 @@ def main(folder):
             manual_change(folder)
             check_requests("manual power profile change", 7)
             disconnected_profile(folder)
-            check_requests("incomplete restore", 7)
+            failed_sleep(folder)
             for version in ("other", "test"):
                 sudo(CTL, "bootout", DOMAIN)
                 install(folder / version / "client", BASE / "client")

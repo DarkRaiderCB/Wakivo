@@ -1,5 +1,6 @@
 name: macOS helper validation
 on:
+  workflow_dispatch:
   push:
     branches: [codex/macos-helper-validation]
 permissions:
@@ -19,7 +20,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
-      - name: Exercise system helper with simulated power settings
+      - name: Test XPC and recovery, then install and remove the idle production helper
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: uv run --no-project --python 3.13 scripts/macos-trust/runner.py

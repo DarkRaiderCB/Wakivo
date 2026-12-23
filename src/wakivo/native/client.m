@@ -1,6 +1,5 @@
 #import "common.h"
 #import <AppKit/AppKit.h>
-#include <poll.h>
 
 #ifdef DIFFERENT_BUILD
 static void dropped(int signo) { _exit(14); }
@@ -38,9 +37,6 @@ int main(int argc, char **argv) {
         if (argc == 2 && !strcmp(argv[1], "status"))
             return request(helper, "status", 0, 0, 0);
 #ifdef WAKIVO_TEST
-#ifdef DIFFERENT_BUILD
-        if (argc == 42) return 42;
-#endif
         if (argc == 2) return request(helper, argv[1], 9, 1, 1);
 #endif
         if (argc != 5 || strcmp(argv[1], "lease")) return 2;

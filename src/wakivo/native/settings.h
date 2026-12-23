@@ -1,7 +1,5 @@
 // Included only by the daemon. No command, filename or original setting is supplied by a client.
 #include <sys/stat.h>
-#include <sys/wait.h>
-#include <spawn.h>
 
 static NSDictionary *loadState(NSString *path) {
     NSError *error = nil;
@@ -94,6 +92,8 @@ static BOOL setValue(NSString *key, NSNumber *value, int lock) {
 #import <IOKit/ps/IOPowerSources.h>
 #import <IOKit/ps/IOPSKeys.h>
 static BOOL safeToContinue(void) {
+    struct stat console;
+    if (stat("/dev/console", &console) || console.st_uid != allowed) return NO;
     if (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateCritical) return NO;
     CFTypeRef info = IOPSCopyPowerSourcesInfo();
     if (!info) return NO;
@@ -101,8 +101,12 @@ static BOOL safeToContinue(void) {
     BOOL ok = sources != nil;
     for (id item in sources) {
         NSDictionary *s = (__bridge NSDictionary *)IOPSGetPowerSourceDescription(info, (__bridge CFTypeRef)item);
-        if (!s || ([s[@kIOPSPowerSourceStateKey] isEqual:@kIOPSBatteryPowerValue] &&
-                   [s[@kIOPSCurrentCapacityKey] intValue] < 10)) ok = NO;
+        if (!s) ok = NO;
+        if ([s[@kIOPSPowerSourceStateKey] isEqual:@kIOPSBatteryPowerValue]) {
+            double full = [s[@kIOPSMaxCapacityKey] doubleValue];
+            double current = [s[@kIOPSCurrentCapacityKey] doubleValue];
+            if (full <= 0 || current < full / 10.0) ok = NO;
+        }
     }
     CFRelease(info);
     return ok;
@@ -112,7 +116,8 @@ static BOOL safeToContinue(void) {
 static BOOL update(unsigned mode, int lock) {
     NSMutableDictionary *original = [loadState(@JOURNAL) mutableCopy];
     if (!original) return NO;
-    if (!mode && !original.count) return YES;
+    if (!mode && !original.count)
+        return unlink(JOURNAL) == 0 || errno == ENOENT;
     if (mode && !safeToContinue()) return NO;
     NSDictionary *state = readSettings();
     if (!state || !state[@"sleep"]) return NO;
@@ -120,9 +125,13 @@ static BOOL update(unsigned mode, int lock) {
     NSMutableArray *keys = [state.allKeys mutableCopy];
     [keys removeObject:@"sleep"];
     [keys addObject:@"sleep"];
-    for (NSString *key in original)
-        if (!state[key] || !valid(key, original[key])) return NO;
+    // A disconnected power source must not prevent restoring system sleep.
     BOOL ok = YES;
+    for (NSString *key in original) {
+        if (!valid(key, original[key])) return NO;
+        if (!state[key]) ok = NO;
+    }
+    if (!ok && mode) return NO;
     for (NSString *key in keys) {
         NSNumber *old = state[key];
         if (!valid(key, old)) return NO;

@@ -99,6 +99,13 @@ def exercise():
                 proc.stdin.close()
                 proc.wait(timeout=15)
     wait_for_state(INITIAL)
+    with subprocess.Popen(client("lease", "1", "90", "1"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as proc:
+        wait_for_state(dict(INITIAL, sleep=1))
+        # Invalid input terminates the client without a stop message.
+        proc.communicate("!\n", timeout=10)
+        check("abrupt client exit", proc.returncode == 5)
+        wait_for_state(INITIAL, timeout=6)
     with subprocess.Popen(client("lease", "1", "2", "1"), stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, text=True) as proc:
         wait_for_state(dict(INITIAL, sleep=1))
@@ -118,6 +125,26 @@ def exercise():
         proc.communicate("x\n", timeout=15)
     expect(0, "status")
     check("daemon crash recovery", not (BASE / "pending.json").exists())
+
+
+def disconnected_profile(folder):
+    # Disconnect a profile while in Low Power Mode. The missing profile
+    # must stay journaled without blocking the higher-priority sleep restore.
+    fixture = folder / "changed"
+    with subprocess.Popen(client("lease", "3", "90", "3"), stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE, text=True) as proc:
+        wait_for_state(dict.fromkeys(INITIAL, 1))
+        fixture.write_text(json.dumps({"sleep": 1, "c.powermode": 1}))
+        install(fixture, BASE / "simulated.json", "600")
+        proc.communicate("x\n", timeout=15)
+        check("incomplete restoration reported", proc.returncode == 23)
+    wait_for_state({"sleep": 0, "c.powermode": 2})
+    expect(23, "status")
+    fixture.write_text(json.dumps(INITIAL | {"b.lowpowermode": 1}))
+    install(fixture, BASE / "simulated.json", "600")
+    wait_for_state(INITIAL)
+    expect(0, "status")
+    check("retried disconnected profile", not (BASE / "pending.json").exists())
 
 
 def production_status(folder):
@@ -172,9 +199,12 @@ def main(folder):
         install(state, BASE / "simulated.json", "600")
         install(plist, PLIST, "644")
         sudo(CTL, "bootstrap", "system", PLIST)
-        check("system daemon bootstrapped", True)
+        check("system daemon has root-owned files",
+              all(path.stat().st_uid == 0 and not path.stat().st_mode & 0o022
+                  for path in (PLIST, BASE, BASE / "client", BASE / "helper")))
         try:
             exercise()
+            disconnected_profile(folder)
             for version in ("other", "test"):
                 sudo(CTL, "bootout", DOMAIN)
                 install(folder / version / "client", BASE / "client")
@@ -199,8 +229,8 @@ if __name__ == "__main__":
     if not (sys.platform == "darwin" and os.getuid() and
             os.getenv("GITHUB_ACTIONS") == "true" and
             os.getenv("RUNNER_ENVIRONMENT") == "github-hosted" and
-            os.getenv("GITHUB_EVENT_NAME") == "push"):
-        raise SystemExit("Requires a GitHub-hosted macOS push job")
+            os.getenv("GITHUB_EVENT_NAME") in {"push", "workflow_dispatch"}):
+        raise SystemExit("Requires a GitHub-hosted macOS validation job")
     with tempfile.TemporaryDirectory() as temp:
         main(Path(temp))
         production_status(Path(temp))

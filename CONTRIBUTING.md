@@ -22,11 +22,15 @@ backend holds something the kernel owns (an IOKit assertion, a per-thread
 execution state, a logind inhibitor file descriptor) so that `SIGKILL`, a
 crash, or a closed terminal leaves nothing behind.
 
-This rules out the obvious shortcuts. `pmset disablesleep` and
-`powercfg /change` would both work, and both write persistent system settings:
-if wakivo died between setting and restoring them, the machine would never
-sleep again and the user would have no idea why. A patch that mutates
-persistent power settings will be declined however convenient it is.
+Keep persistent settings out of backends and ordinary CLI holds.
+The macOS menu app permits explicit opt-in changes to sleep prevention
+and Low Power Mode. These can survive a crash. Before changing anything
+reversible, take the recovery lock and record the original state on disk.
+The native helper owns power recovery. The login agent owns user settings. Preserve failed restores and warn the user.
+Test policy with simulated settings. Verify permission denial, hardware
+effects, crash recovery and login recovery on a dedicated Mac. Keep privileged
+commands noninteractive. Run system helper integration tests only on
+GitHub-hosted macOS runners. Never add a passwordless power rule.
 
 The Linux backend runs `systemd-inhibit` as a child rather than calling the
 API directly, because logind hands the inhibitor out as a file descriptor over
@@ -43,7 +47,7 @@ Two independent axes, which is what keeps platform code and policy separate:
 - **`session.py`**: a hold that can be started and stopped rather than waited
   out; the CLI runs to completion, the tray app does not
 - **`gui/`**: a front end only. It builds a `Trigger` and hands it to the
-  controller. No power logic lives there.
+  controller. The macOS monitor applies opt-in session policy separately from the hold.
 
 A new release condition should be a new file in `triggers/`, not a change to
 any backend.
@@ -102,14 +106,14 @@ Two things that will be pushed back on:
 
 - **New runtime dependencies.** The CLI has none, and that is a feature worth
   keeping. GUI-only dependencies belong in the `gui` extra.
-- **Anything that reaches the network.** wakivo makes no network calls, has no
-  telemetry, and does not check for updates. For a background process that
-  manipulates system power, that is a promise worth keeping.
+- **Background network access.** Only an explicit click on Check for
+  updates may query GitHub for a release. Keep telemetry and automatic
+  downloads out of the app.
 
 ## Reporting a bug
 
 Include your OS and version, `wakivo --version`, the exact command, and what
 the platform tool above reported while the hold was meant to be active. For
-"it went to sleep anyway", the journal or log excerpt is the useful part. The
+"it went to sleep anyway", the journal or log excerpt is the useful part. With default settings the
 lid, a critical battery, and a desktop environment with its own idle policy
 are all out of wakivo's reach, and the logs are what tell those apart.

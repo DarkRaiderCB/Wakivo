@@ -2,6 +2,7 @@
 #include <sys/file.h>
 #include <signal.h>
 #include <time.h>
+static uid_t allowed;
 #include "settings.h"
 
 // All callbacks run on the main queue. One client owns a bounded lease.
@@ -12,7 +13,6 @@ static xpc_connection_t owner;
 #else
 #define TRACE(stage) ((void)0)
 #endif
-static uid_t allowed;
 static uint64_t end, heartbeat, permitted;
 static BOOL recovering;
 
@@ -48,7 +48,8 @@ static int handle(xpc_connection_t peer, xpc_object_t message) {
     if (!strcmp(op, "status")) return recovering ? 23 : owner ? 24 : 0;
     if (recovering) return 23;
     if (!strcmp(op, "stop")) return peer == owner ? (finish() ? 0 : 23) : 22;
-    if (xpc_get_type(xpc_dictionary_get_value(message, "mode") ?: message) != XPC_TYPE_UINT64)
+    xpc_object_t field = xpc_dictionary_get_value(message, "mode");
+    if (!field || xpc_get_type(field) != XPC_TYPE_UINT64)
         return 21;
     uint64_t mode = xpc_dictionary_get_uint64(message, "mode");
     if (mode > Both) return 21;

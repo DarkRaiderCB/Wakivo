@@ -1,0 +1,91 @@
+# Can Wakivo limit power changes to its own app?
+
+**The current launcher cannot serve as the trusted client.** An ordinary
+macOS user can run different Python code with the same signed launcher.
+A dedicated native executable can enforce a narrower boundary without an
+Apple developer identity. Our test checked peer identity in a login session.
+The separate system-helper tests below use disposable GitHub runners.
+
+## What passed on macOS 27.2.1
+
+The [probe](../scripts/macos-trust/check.py) builds small native programs,
+signs them locally with ad-hoc signatures and hardened runtime enabled, and
+registers temporary user jobs with random names. The [listener](../scripts/macos-trust/ping.c)
+only answers a ping. Each end checks its peer using
+[XPC code requirements](https://developer.apple.com/documentation/xpc/xpc_connection_set_peer_code_signing_requirement%28_%3A_%3A%29).
+
+| Check | Observed result |
+| --- | --- |
+| Match only the app identifier | Two distinct executables with the same identifier both received replies. |
+| Require the approved CodeDirectory hash (CDHash) | The approved build received a reply. The connection from the other build was interrupted. |
+| Copy the approved executable byte for byte | The copy received a reply. The hash identifies a build, regardless of location or who started it. |
+| Client expects the wrong listener hash | XPC reported a peer code signing requirement error. |
+| Change the allowed hash to the second build | Only the second build received a reply. |
+| Run from a temporary Wakivo wheel using an isolated uv environment | All nine exchanges gave the same results. All three test jobs unloaded. |
+| Change the temporary Python launcher's startup module twice | Both modules executed with the original executable hash. |
+
+The wheel test placed C source in a temporary copy of the package and compiled
+it locally with Apple's Command Line Tools. The published package and production
+build configuration are unchanged. This checks local wheel installation only.
+A release shipping precompiled binaries would need [platform-specific wheel tags](https://packaging.python.org/en/latest/specifications/platform-compatibility-tags/).
+
+## System helper
+
+The [GitHub-hosted matrix](../.github/workflows/macos-helper-validation.yml)
+exercises a root LaunchDaemon on Apple Silicon (macOS 15 and 26) and Intel
+(macOS 26). It uses no signing account or repository secrets. The system
+test runs an ad-hoc signed native client under the unprivileged `_www`
+account. The service checks the user, executable hash and installed path
+on incoming requests. Another account, a copy at a different path and a
+different build must all fail. The client also checks the daemon's hash.
+On some macOS versions XPC drops the message silently. The test verifies
+that the connection reached the listener, the request never reached its
+handler, the state remained unchanged and the approved client still works.
+
+The test build uses a distinct service name and a root-owned file in place
+of live power settings. The matrix exercises bounded sessions, malformed
+requests, competing clients, recovery and client replacement. The production
+check builds a wheel, installs it into an isolated uv environment, builds
+the kit and registers the real daemon. It queries status without requesting
+a power change, then removes the daemon. See the [workflow runs](https://github.com/DarkRaiderCB/Wakivo/actions/workflows/macos-helper-validation.yml).
+
+## Trust and installation
+
+The native confirmation client owns the XPC connection. Python can request
+a session through that client. Any program could launch the same client,
+so the dialog must match an action you initiated. Cancel unexpected prompts.
+The signed client permits only the approved modes and duration. The helper
+accepts no command strings, file paths or restoration values from Python.
+It checks for a console user match and critical heat or low battery in
+production. The tray app applies its own configurable thresholds.
+
+The administrator trusts the reviewed kit and its build environment. Local
+ad-hoc signing provides no publisher identity. Keep the kit protected from
+other writers. The installer places executables under a root-owned directory,
+pins the installing account and registers a separate system launchd job.
+It never runs Python as root. A wheel update cannot replace this job. Remove
+the idle helper and review a new kit for each upgrade.
+
+For a **disposable evaluation machine only**, after building and inspecting
+the kit as described in the README, an administrator can install it with
+`sudo /bin/sh ./wakivo-kit/install.sh install`. Stop all sessions and confirm
+restoration before running `sudo /bin/sh ./wakivo-kit/install.sh remove`.
+The removal script refuses to discard a pending journal.
+
+The runner does not test a reboot, the interactive approval dialog, actual
+`pmset` writes, physical lid events or battery and temperature transitions.
+The helper remains experimental. The [system job](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/CreatingLaunchdJobs.html)
+is installed separately from the Python app and does not use SMAppService.
+
+## Reproduce the original unprivileged probe
+
+Use a logged-in, non-root macOS account with Command Line Tools, uv and the
+project GUI dependencies. The offline wheel check also needs Hatchling in
+the uv cache. Run from the repository root. The first two commands create
+temporary user jobs, one at a time. Neither installs a login item.
+
+```sh
+uv run --no-project scripts/macos-trust/check.py
+uv run --no-project scripts/macos-trust/wheel.py
+uv run --no-sync python scripts/macos-trust/launcher_check.py
+```

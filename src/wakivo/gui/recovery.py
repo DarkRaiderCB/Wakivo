@@ -133,13 +133,14 @@ class Monitor:
             self.app.warn(reason)
             self.restore()
             return
-        if p.closed and not self.lease.child:
-            self.owned_sleep = mac.setting("sleep") == 0
+        starting = p.closed and not self.lease.child
+        initially_enabled = starting and mac.setting("sleep") == 0
         if power.scope(p) or self.lease.child:
             self.lease.update(p, effects, self.app._controller)
             if p.closed and not self.app.power_ready:
                 if mac.setting("sleep") != 1:
                     raise OSError("Sleep override unconfirmed")
+                self.owned_sleep = initially_enabled
                 self.app.power_ready = True
                 self.app._refresh()
         if not sample.away:

@@ -47,6 +47,99 @@ which process, and anyone who does is already served by `wakivo --pid`, so
 the GUI has no picker to misunderstand. The icon is filled while a hold is
 active and outlined when it is not, so "is it on?" needs no click.
 
+### macOS sessions
+
+Choose **Start** for one hour, or change the default in **Session settings**.
+**Custom duration** accepts combinations such as `1d 2h 30m`. To control
+the running menu app from the same macOS account, use
+
+```sh
+wakivo gui start          # use the saved default
+wakivo gui start 2h       # replace the current session
+wakivo gui extend 30m     # add time to the running timer
+wakivo gui status
+wakivo gui stop
+```
+
+**Check for updates** contacts GitHub once per click and compares the latest
+release with the installed version. Wakivo never downloads an installer.
+
+### Experimental closed-lid sessions on macOS
+
+All lid and power options start off. Ordinary idle holds need no setup.
+When the settings require privileged power changes, start the session in
+the menu app. The CLI can still inspect and stop it.
+
+**Keep the Mac ventilated and out of bags.** Preventing sleep changes a
+system-wide setting that can survive a crash. Test a short session at your
+desk before relying on it. Hardware and crash testing is still in progress.
+
+#### Native power helper
+
+The wheel includes native source. A developer can build a reviewable kit
+from a trusted checkout with Apple's Command Line Tools and
+`uv run python -m wakivo.native ./wakivo-kit`. Building it requires no
+administrator access. Neither the wheel nor the launcher installs it.
+
+The optional helper changes system sleep and Low Power Mode. A separate
+native client asks for confirmation each time it requests a new session.
+The approval covers the displayed settings for at most four hours. Longer
+timers and open-ended sessions still have this limit. Stop and start a new
+session if you need more time. Wakivo adds no sudoers rule.
+
+The [validation notes](docs/macos-helper-validation.md) describe the
+administrator step, the trust assumptions and what remains untested.
+Use a disposable machine for evaluation.
+
+#### What to expect
+
+- Select **Prevent sleep with the lid closed** in **Session settings**.
+  Start a session with the lid open. Wait for the menu to show **Awake**
+  and check for warnings before closing it.
+- Closed-lid mode enables heat protection. On battery, a zero threshold
+  uses the defaults of 40% for Low Power Mode and 10% to stop. Enter other
+  percentages to override them. Outside closed-lid mode, zero disables a
+  threshold. Serious heat requests Low Power Mode until temperature returns
+  to normal or the session ends. Critical heat ends the session.
+- Wakivo listens for power events and checks again about every two seconds.
+  An external display or an unknown display state suppresses lid actions.
+  When Wakivo restores its own sleep override at session end, it requests
+  sleep if the lid is still closed and no external display is detected.
+- Locking checks the macOS return code. Use macOS's own lock settings
+  for security. Opening the lid leaves the screen locked. Dimming uses
+  open-lid samples and private APIs. Wakivo limits display changes to
+  macOS 26 and 27 and checks keyboard method signatures before use.
+- Muting requires a writable mute control. Reconnect the original output
+  if audio restoration is pending. Wakivo tracks each output separately.
+- Enter comma-separated bundle IDs under **Pause bundle IDs**.
+  **Protect bundle IDs** wins on overlap. Wakivo pauses only eligible
+  foreground apps in `/Applications` or `~/Applications` owned by your
+  account. It excludes system apps, Docker and several developer tools.
+  Avoid pausing apps with unsaved work.
+
+#### Recovery and removal
+
+The system helper restores settings when its client disconnects, stops
+checking in for 12 seconds or reaches the approved deadline. It retries
+incomplete restores after restart. It keeps a separate root-owned journal
+in `/Library/PrivilegedHelperTools/io.wakivo.power/pending.json`.
+
+For user-level changes such as muting audio, Wakivo registers
+`~/Library/LaunchAgents/io.wakivo.recovery.plist`. This agent retries
+restoration once a minute while you are logged in. It needs the installed
+Python environment. It does not monitor heat or battery after a crash.
+
+If a warning remains, reopen Wakivo and check the affected settings.
+Keep `~/Library/Application Support/wakivo/pending.json` intact.
+A stalled power command can delay recovery. Wakivo also leaves an
+unconfirmed app pause for manual inspection. Check the app's identity
+and state before resuming it. Verify system sleep with `pmset -g` and
+power profiles with `pmset -g custom`.
+
+**Wait for both journals to clear before removing anything.** Quit the
+menu app. `wakivo-gui --uninstall` removes the user launcher and recovery
+agent. The native helper has a separate administrator removal step.
+
 ### Launching it without a terminal
 
 ```sh
@@ -80,8 +173,7 @@ Durations accept `90s`, `20m`, `2h`, `1h30m`, or a bare number of seconds.
 ## Scope
 
 wakivo prevents **idle sleep**: the machine suspending because you stopped
-touching it. That is the failure that interrupts a long task. Everything else
-is deliberately out of scope.
+touching it. That is the failure that interrupts a long task. The table describes default holds.
 
 | Behaviour | Held off? |
 | --- | --- |
@@ -98,13 +190,8 @@ Neither blanking nor locking stops a running process.
 
 Two of those rows are worth explaining, because they surprise people:
 
-**Closing the lid still sleeps the machine.** The lid switch is a hardware
-event, separate from idle sleep, and no wakelock on any platform survives it:
-not `caffeinate`, not `SetThreadExecutionState`, not `wakivo`. Holding a laptop
-awake through a closed lid requires root and a *persistent* change to system
-power settings, so a crash could leave your machine permanently unable to
-sleep. That trade is deliberately not made here. It may return as an explicit
-opt-in flag.
+**Closing the lid normally sleeps the machine.** The macOS menu app
+offers an optional system-wide override described above.
 
 **A critical battery still sleeps the machine.** UPower on Linux, and the
 equivalent elsewhere, suspends or hibernates directly at critical charge and
@@ -129,9 +216,8 @@ Two independent axes:
 Any trigger composes with any backend, so a new release condition is a new file
 rather than a change to the wakelock code.
 
-Every backend must be crash-safe: the OS drops the hold when the process dies,
-including on `SIGKILL`. `wakivo` never mutates persistent system settings, so
-there is nothing to clean up and nothing to restore.
+The OS drops each backend hold on process death, including `SIGKILL`.
+The optional macOS session settings have a separate recovery path.
 
 ### Why Linux drives a subprocess
 

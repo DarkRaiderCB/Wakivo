@@ -28,18 +28,22 @@ uv tool install "wakivo[gui]" --python 3.13     # and the menu bar app
 
 ## Menu bar app
 
+On macOS, run `wakivo-gui` once to create and open `~/Applications/Wakivo.app`.
+You can then launch Wakivo from Finder. This step requires no administrator
+access and leaves the optional sleep and battery helper untouched.
+
 `wakivo-gui` puts a cup in the menu bar (macOS) or notification area
 (Windows), for when you would rather not open a terminal.
 
 ```
 ● Awake, 1h 30m left
 ──────────────────────
-Keep awake for      ▸   15m · 30m · 1h · 2h · 4h
-Keep awake until I quit
-Stop
+Choose a timer      ▸   15m · 30m · 1h · 2h · 4h
+Keep awake until I stop
+End session
 ──────────────────────
 ☑ Also keep the display on
-Quit
+Quit Wakivo
 ```
 
 Two modes, on purpose. Binding a hold to a particular process means knowing
@@ -49,23 +53,22 @@ active and outlined when it is not, so "is it on?" needs no click.
 
 ### macOS sessions
 
-Select **Also keep the display on**, start a session and choose **Glass timer
-screen**. A timed session counts down. **Keep awake until I quit** shows the
-elapsed session time. Glass covers connected displays even after the timer
-ends, without extending the wake request. Press **Control + Shift + G** to
-dismiss it. Choose a different shortcut under **Session settings → Timer**.
+Select **Also keep the display on** and start a session. Choose **Show
+full-screen countdown** for a timed session. If you choose **Keep awake until
+I stop**, use **Show full-screen stopwatch** to see elapsed time. Click anywhere
+or press **Esc** to return to your desktop. Closing the full-screen timer
+leaves the session running. It does not lock your Mac.
 
-Optionally enable **Lock Mac on other keys, clicks or scrolling in Glass**.
-Glass requests a macOS lock when it receives those events, excluding the exit
-shortcut. Pointer movement and modifier keys alone are ignored. Other apps
-and macOS can receive input first. The lock request uses a private macOS API
-and can fail. Lock your Mac with **Control + Command + Q** before walking away.
+For security, start a session and choose **Lock Mac & Keep Awake**.
+This asks macOS to lock using a private API. Check that the lock screen
+appears before leaving, or press **Control + Command + Q** yourself.
+The session can still expire while locked.
 
-In **Session settings → Power**, leave both percentages blank to use 40% and
+In **Session settings → Battery & heat**, leave both percentages blank to use 40% and
 10% in closed-lid mode. With closed-lid mode off, blank disables each threshold.
 
-Choose **Start** for one hour, or change the default in **Session settings**.
-**Custom duration** accepts combinations such as `1d 2h 30m`. To control
+Choose **Keep awake for 1h** for one hour, or change the default in **Session settings**.
+**Set a custom timer…** accepts combinations such as `1d 2h 30m`. To control
 the running menu app from the same macOS account, use
 
 ```sh
@@ -76,8 +79,8 @@ wakivo gui status
 wakivo gui stop
 ```
 
-**Check for updates** contacts GitHub once per click and compares the latest
-release with the installed version. Wakivo never downloads an installer.
+**Check for updates** compares your installed version with the latest
+release on PyPI when you click it. Wakivo never downloads an installer.
 
 ### Experimental closed-lid sessions on macOS
 
@@ -89,17 +92,17 @@ start, extend or stop sessions. The CLI can only show status.
 system-wide setting that can survive a crash. Test a short session at your
 desk before relying on it. Hardware and crash testing is still in progress.
 
-#### Native power helper
+#### Set up closed-lid use and battery saving
 
-On a disposable test Mac, stop any session and choose **Power Helper…**
-from the cup menu or **Session settings → Power → Power Helper…**. The
+On a disposable test Mac, stop any session and choose **Closed-Lid & Battery Saver Setup…**
+from the cup menu. You can also open setup from **Lid closed** or **Battery & heat** in **Session settings**. The
 window checks the service for your account. Choose **Install…**, review
 the permissions and confirm. Wakivo builds the files locally with Apple’s
 Command Line Tools. If missing, choose **Open Apple Installer…**, finish
 setup and retry. macOS asks for administrator authorization. Wait for
 **Installed and responding** before starting a protected session.
 
-Use **Verify again** to refresh status. To upgrade, stop all sessions and
+Use **Check again** to refresh status. To upgrade, stop all sessions and
 wait for recovery, choose **Uninstall…**, then install again from your
 updated copy of Wakivo. Remove the helper before uninstalling the app.
 Cancel any unexpected administrator prompt.
@@ -122,7 +125,7 @@ Use a disposable machine for evaluation.
 
 #### What to expect
 
-- Select **Prevent sleep with the lid closed** in **Session settings**.
+- Select **Keep my Mac awake with the lid closed** in **Session settings → Lid closed**.
   Start a session with the lid open. Wait for the menu to show **Awake**
   and check for warnings before closing it.
 - Closed-lid mode enables heat protection. On battery, a zero threshold
@@ -184,12 +187,14 @@ recorded system power changes and remove the helper without Python.
 ### Launching it without a terminal
 
 ```sh
-wakivo-gui --install       # then launch it like any other app
+wakivo-gui --install       # create the launcher without opening it
 wakivo-gui --uninstall
 ```
 
-On macOS this writes `~/Applications/Wakivo.app`. On Windows it creates a
-Start menu shortcut.
+On macOS, `wakivo-gui` opens the existing app or builds it when needed.
+Use `--install` to rebuild it explicitly. When Wakivo replaces a launcher, it
+keeps the previous copy under `~/Applications/.wakivo-previous-*/Wakivo`.
+On Windows, `--install` creates a Start menu shortcut.
 
 ### Upgrading and removing the macOS app
 
@@ -198,7 +203,7 @@ To upgrade the GUI tool and refresh its launcher, run
 
 ```sh
 uv tool upgrade wakivo
-wakivo-gui --install
+wakivo-gui
 ```
 
 To remove the app, run `wakivo-gui --uninstall` first. If it reports

@@ -19,7 +19,7 @@ from contextlib import contextmanager
 from ..backends import BackendError, Wants
 from ..session import HoldController
 from ..triggers import IndefiniteTrigger, TimerTrigger
-from . import control, icon as artwork, shortcut
+from . import control, icon as artwork
 from .policy import Policy, save
 from .power import scope
 
@@ -48,8 +48,7 @@ class TrayApp:
         # real power state.
         self.changed = threading.Event()
         self.default = 3600
-        self.exit_keys = shortcut.DEFAULT
-        self.glass_lock = False
+        self._glass = None
         self._managing = False
         self.policy = Policy()
         self._controller = HoldController(backend=backend, on_change=self._changed)
@@ -98,17 +97,20 @@ class TrayApp:
 
         extra, display, settings = [], [], []
         if sys.platform == "darwin":
+            from .helper import SETUP_LABEL
             extra = [
-                item(lambda _: f"Start ({_humanize(self.default)})", self._default),
-                item("Custom duration…", self._custom),
+                item(lambda _: self._timer_label(), self._default),
+                item("Set a custom timer…", self._custom),
             ]
             display = [
-                item("◴  Glass timer screen", self._show_saver,
+                item("Lock Mac & Keep Awake", self._secure,
+                     enabled=lambda _: self._is_active()),
+                item(lambda _: self._glass_label(), self._show_saver,
                      enabled=lambda _: self._can_show_saver()),
             ]
             settings = [
                 item("⚙  Session settings…", self._settings),
-                item("Power Helper…", self._helper),
+                item(SETUP_LABEL, self._helper),
                 item("Check for updates…", self._updates),
             ]
         return menu(
@@ -117,14 +119,14 @@ class TrayApp:
             *extra,
             item(lambda _: self._warning or "Notice", None, enabled=False,
                  visible=lambda _: bool(self._warning)),
-            item("Keep awake for", durations),
+            item("Choose a timer", durations),
             item(
-                "Keep awake until I quit",
+                "Keep awake until I stop",
                 self._hold_open_ended,
                 checked=lambda _: self._choice == OPEN_ENDED,
                 radio=True,
             ),
-            item("Stop", self._stop, enabled=lambda _: self._is_active()),
+            item("End session", self._stop, enabled=lambda _: self._is_active()),
             menu.SEPARATOR,
             item(
                 "Also keep the display on",
@@ -134,20 +136,39 @@ class TrayApp:
             *display,
             menu.SEPARATOR,
             *settings,
-            item("Quit", self._quit),
+            item("Quit Wakivo", self._quit),
         )
+
+    def _timer_label(self):
+        duration = _humanize(self.default)
+        status = self._controller.status()
+        if status.active:
+            if status.remaining is None:
+                return f"Switch to a {duration} timer"
+            return f"Restart timer for {duration}"
+        return f"Keep awake for {duration}"
+
+    def _glass_label(self):
+        status = self._controller.status()
+        if not status.active:
+            return "Full-screen timer · Start a session first"
+        if not status.display:
+            return "Full-screen timer · Turn on “Also keep the display on”"
+        if status.remaining is None:
+            return "◴  Show full-screen stopwatch"
+        return "◴  Show full-screen countdown"
 
     def _status_text(self) -> str:
         if self._error is not None:
             return self._error
         status = self._controller.status()
         if not status.active:
-            return "Not holding, this computer sleeps normally"
+            return "Idle · No active session"
         if self.policy.closed and not self.power_ready:
-            return "Keep lid open. Checking power settings…"
+            return "Keep the lid open while Wakivo checks sleep settings…"
         if status.remaining is not None:
             return f"Awake, {_humanize(status.remaining)} left"
-        return "Awake, until you quit"
+        return "Awake until you end the session"
 
     def _is_active(self) -> bool:
         return self._controller.status().active
@@ -208,10 +229,21 @@ class TrayApp:
         status = self._controller.status()
         return status.active and status.display and status.remaining != 0
 
+    def _secure(self, icon=None, item=None):
+        if self._is_active():
+            from . import mac, dialogs
+            try:
+                mac.lock_screen()
+            except (OSError, AttributeError):
+                dialogs.dialog("Could not lock your Mac", "Press Control + Command + Q to lock manually.")
+
     def _show_saver(self, icon=None, item=None):
         if self._can_show_saver():
             from . import saver
-            saver.show(self._controller, self.exit_keys, self.glass_lock)
+            if self._glass is not None and self._glass.clock is not None:
+                self._glass.focus()
+                return
+            self._glass = saver.show(self._controller)
 
     def _helper(self, icon=None, item=None):
         from . import helper
@@ -226,14 +258,10 @@ class TrayApp:
     def _settings(self, icon=None, item=None):
         from . import dialogs, recovery
         try:
-            result = dialogs.preferences(self.default, self.policy, self.exit_keys, self.glass_lock,
-                                         self._helper)
+            result = dialogs.preferences(self.default, self.policy, self._helper)
             if result:
-                seconds, policy, keys, guard = result
-                save(recovery.PREFS, {"default": seconds, "policy": vars(policy),
-                                      "glass_exit": keys, "glass_lock": guard})
-                self.glass_lock = guard
-                self.exit_keys = keys
+                seconds, policy = result
+                save(recovery.PREFS, {"default": seconds, "policy": vars(policy)})
                 self.default, self.policy = seconds, policy
                 self._shown = None
                 self._changed()
@@ -243,7 +271,7 @@ class TrayApp:
     def _updates(self, icon=None, item=None):
         from .dialogs import dialog
         def check():
-            _defer_to_main_thread(dialog, "Wakivo releases", control.release_message())
+            _defer_to_main_thread(dialog, "Wakivo updates", control.release_message())
         threading.Thread(target=check, daemon=True).start()
 
     def _hold_for(self, seconds: int):
@@ -257,7 +285,7 @@ class TrayApp:
 
     def _start(self, trigger, choice: int | str) -> None:
         if self._managing:
-            self._error = "Wait for Power Helper setup to finish."
+            self._error = "Wait for setup to finish before starting a session."
             return
         # Cleared first: starting the hold notifies, and that refresh would
         # otherwise redraw the menu still showing the previous error.
@@ -294,6 +322,8 @@ class TrayApp:
         self._refresh()
 
     def _quit(self, _icon=None, _item=None) -> None:
+        if self._glass is not None:
+            self._glass.dismiss()
         self._controller.stop()
         self._stopping.set()
         self._icon.stop()
@@ -404,16 +434,14 @@ class TrayApp:
             try:
                 observer.start()
             except (OSError, AttributeError):
-                self.warn("Lid notifications unavailable. Using polling.")
+                self.warn("Wakivo is checking the lid every few seconds.")
             try:
                 if recovery.PREFS.exists():
                     data = json.loads(recovery.PREFS.read_text())
                     self.default = control.duration(str(data["default"]))
                     self.policy = Policy(**data["policy"])
-                    self.exit_keys = shortcut.validated(data.get("glass_exit"))
-                    self.glass_lock = data.get("glass_lock") is True
             except (OSError, KeyError, ValueError, TypeError):
-                self.warn("Check session settings")
+                self.warn("Could not load your session settings")
             monitor = threading.Thread(target=recovery.Monitor(self).run, daemon=True)
             monitor.start()
             threading.Thread(target=control.serve, args=(self,), daemon=True).start()

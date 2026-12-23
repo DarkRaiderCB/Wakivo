@@ -1,15 +1,8 @@
-"""Generate a double-clickable launcher, so the tray app needs a terminal once.
+"""Build per-user launchers for the menu app.
 
-Building the launcher *locally* is what makes this free. Code signing and
-notarization exist to vouch for software that arrived from elsewhere -- the
-quarantine attribute is applied by whatever downloaded it. A bundle written by
-the user's own machine never carries that attribute, so Gatekeeper has nothing
-to object to and no certificate is involved.
-
-Nothing here embeds a Python runtime. The launcher points at the interpreter
-that is already installed and runs `python -m wakivo.gui`, which is stable
-wherever the tool was installed and does not depend on PATH being set in
-whatever context the OS launches it from.
+The macOS bundle starts a locally signed copy of the Python interpreter
+and imports the installed package. The signature covers the executable
+only. It does not verify the publisher or the external Python modules.
 """
 
 from __future__ import annotations
@@ -108,16 +101,86 @@ for _root in {roots!r}:
     if _root not in sys.path:
         sys.path.insert(0, _root)
 
-from wakivo.gui import main
+from wakivo.gui import _run_menu
 
-_code = main()
+_code = _run_menu()
 # _exit rather than sys.exit: site.py runs this during startup, where a
 # SystemExit is reported as a failed sitecustomize import.
 os._exit(_code if isinstance(_code, int) else 0)
 '''
 
 
-def _install_macos() -> list[Path]:
+def _current(app: Path) -> bool:
+    if app.is_symlink() or not app.is_dir():
+        raise LauncherError(f"Move the existing item at {app} before starting Wakivo.")
+    contents = app / "Contents"
+    try:
+        info = plistlib.loads((contents / "Info.plist").read_bytes())
+    except (OSError, plistlib.InvalidFileException) as error:
+        raise LauncherError(f"Cannot identify the existing app at {app}. It was left untouched.") from error
+    if not isinstance(info, dict) or info.get("CFBundleIdentifier") != BUNDLE_ID:
+        raise LauncherError(f"Another app already uses {app}. It was left untouched.")
+    executable = contents / "MacOS" / APP_NAME
+    boot = contents / "lib" / f"python3.{sys.version_info.minor}" / "site-packages/sitecustomize.py"
+    return (info.get("CFBundleVersion") == _apple_version(__version__)
+            and info.get("WakivoRuntime") == _runtime()
+            and info.get("CFBundleExecutable") == APP_NAME
+            and boot.is_file() and boot.read_bytes() == _BOOT_SOURCE.format(roots=_import_roots()).encode()
+            and executable.is_file() and not executable.is_symlink()
+            and os.access(executable, os.X_OK)
+            and (executable.parent / "pyvenv.cfg").is_file()
+            and subprocess.run(
+                ["/usr/bin/codesign", "--verify", "--strict", "--ignore-resources",
+                 f'-R=identifier "{BUNDLE_ID}"', str(app)],
+                timeout=15, capture_output=True,
+            ).returncode == 0)
+
+
+def _runtime():
+    return f"{Path(sys.executable).resolve()}:{sys.version}"
+
+
+def _install_macos(*, reuse=False) -> list[Path]:
+    app = _app_path()
+    app.parent.mkdir(parents=True, exist_ok=True)
+    # Serialize first launches and upgrades without holding the running
+    # menu's instance lock across LaunchServices startup.
+    import fcntl
+    with (app.parent / ".wakivo-launch.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        exists = os.path.lexists(app)
+        if exists and _current(app) and reuse:
+            return [app]
+        with tempfile.TemporaryDirectory(dir=app.parent, prefix=".wakivo-build-") as tmp:
+            staged = Path(tmp) / app.name
+            try:
+                _build_macos(staged)
+            except subprocess.TimeoutExpired as error:
+                raise LauncherError("Timed out while preparing Wakivo.app.") from error
+            previous = None
+            if exists:
+                # Keep earlier launchers, including any local customizations,
+                # out of LaunchServices discovery by dropping the .app suffix.
+                previous = Path(tempfile.mkdtemp(dir=app.parent, prefix=".wakivo-previous-")) / APP_NAME
+                app.rename(previous)
+            try:
+                staged.rename(app)
+            except OSError:
+                if previous is not None:
+                    previous.rename(app)
+                raise
+    return [app]
+
+
+def launch_macos():
+    try:
+        app, = _install_macos(reuse=True)
+        subprocess.run(["/usr/bin/open", str(app)], check=True, timeout=15, capture_output=True)
+    except subprocess.SubprocessError as error:
+        raise LauncherError("Could not open Wakivo.app. Check the launcher and try again.") from error
+
+
+def _build_macos(app: Path) -> None:
     """Build the bundle.
 
     Three constraints, each found the hard way, and together they leave very
@@ -133,10 +196,6 @@ def _install_macos() -> list[Path]:
        "code has no resources but signature indicates they must be present."
        Ad-hoc signing satisfies this and needs no certificate.
     """
-    app = _app_path()
-    if app.exists():
-        shutil.rmtree(app)
-
     contents = app / "Contents"
     macos = contents / "MacOS"
     resources = contents / "Resources"
@@ -179,6 +238,7 @@ def _install_macos() -> list[Path]:
         plistlib.dumps(
             {
                 "CFBundleName": APP_NAME,
+                "WakivoRuntime": _runtime(),
                 "CFBundleDisplayName": APP_NAME,
                 "CFBundleIdentifier": BUNDLE_ID,
                 "CFBundleExecutable": APP_NAME,
@@ -195,7 +255,6 @@ def _install_macos() -> list[Path]:
     )
 
     _check_bundled_interpreter(executable)
-    return [app]
 
 
 def _apple_version(version: str) -> str:
@@ -226,8 +285,7 @@ def _check_bundled_interpreter(executable: Path) -> None:
     if result.returncode != 0:
         raise LauncherError(
             "the bundled copy of Python will not run, so this interpreter's "
-            "layout is not supported for --install; the wakivo and wakivo-gui "
-            f"commands still work. Details: {result.stderr.strip()}"
+            "layout cannot launch Wakivo.app. The wakivo CLI still works."
         )
 
 

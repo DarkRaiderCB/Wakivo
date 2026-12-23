@@ -112,19 +112,19 @@ def test_menu_offers_only_the_two_modes(app) -> None:
     # The whole premise of the GUI is that it stays small. Anyone needing to
     # scope a hold to a process is served by the CLI.
     labels = [str(entry).splitlines()[0] for entry in app._build_menu()]
-    assert "Keep awake until I quit" in labels
-    assert any(label.startswith("Keep awake for") for label in labels)
+    assert "Keep awake until I stop" in labels
+    assert any(label.startswith("Choose a timer") for label in labels)
     assert not any("pid" in label.lower() or "process" in label.lower() for label in labels)
 
 
 def test_status_text_tracks_the_hold(app) -> None:
-    assert "Not holding" in app._status_text()
+    assert "Idle" in app._status_text()
 
     app._hold_open_ended()
-    assert app._status_text() == "Awake, until you quit"
+    assert app._status_text() == "Awake until you end the session"
 
     app._stop()
-    assert "Not holding" in app._status_text()
+    assert "Idle" in app._status_text()
 
 
 @pytest.mark.parametrize(
@@ -193,7 +193,7 @@ def test_a_refused_backend_is_reported_in_the_menu(app) -> None:
 def test_an_expired_timer_returns_the_menu_to_idle(app) -> None:
     app._hold_for(1)()
     app._controller._trigger.cancel()
-    assert wait_until(lambda: "Not holding" in app._status_text())
+    assert wait_until(lambda: "Idle" in app._status_text())
 
 
 def test_quit_releases_the_hold(app) -> None:
@@ -227,7 +227,7 @@ def test_the_running_duration_is_marked(app) -> None:
     app._hold_for(60 * 60)()
     assert marks(app)["1 hour"]
     assert not marks(app)["2 hours"]
-    assert not marks(app)["Keep awake until I quit"]
+    assert not marks(app)["Keep awake until I stop"]
 
 
 def test_the_mark_moves_when_the_duration_changes(app) -> None:
@@ -242,7 +242,7 @@ def test_the_mark_moves_when_the_duration_changes(app) -> None:
 def test_an_open_ended_hold_marks_its_own_entry(app) -> None:
     app._hold_open_ended()
     current = marks(app)
-    assert current["Keep awake until I quit"]
+    assert current["Keep awake until I stop"]
     assert not any(current[label] for label, _ in DURATIONS)
 
 
@@ -291,7 +291,7 @@ def test_remote_timer_extends_without_releasing(app):
     assert "Awake" in app.remote("extend 15m")
     assert 4495 < app._controller.status().remaining <= 4500
     assert app._controller._backend.calls == ["acquire"]
-    assert "Not holding" in app.remote("stop")
+    assert "Idle" in app.remote("stop")
     with pytest.raises(ValueError):
         app.remote("extend 1m")
     app._hold_open_ended()
@@ -336,7 +336,7 @@ def test_settings_and_custom_duration(app, monkeypatch, tmp_path):
     def accept(title, message, fields, manage=None):
         result = {k: v for k, (_, v) in fields.items()}
         if "default" in result:
-            result.update(default="2h", stop_at="15", glass_lock=True, modifiers="Option + Shift", letter="K")
+            result.update(default="2h", stop_at="15")
         else:
             result["duration"] = "1d 2h 3m"
         return result
@@ -345,9 +345,7 @@ def test_settings_and_custom_duration(app, monkeypatch, tmp_path):
     monkeypatch.setattr(recovery, "PREFS", tmp_path / "settings.json")
     app._settings()
     assert json.loads(recovery.PREFS.read_text())["policy"]["stop_at"] == 15
-    assert json.loads(recovery.PREFS.read_text())["glass_exit"] == ["Option + Shift", "K"]
-    assert app.glass_lock and json.loads(recovery.PREFS.read_text())["glass_lock"]
-    assert app.exit_keys == ("Option + Shift", "K")
+    assert set(json.loads(recovery.PREFS.read_text())) == {"default", "policy"}
     app._default()
     assert 7195 < app._controller.status().remaining <= 7200
     app._custom()
@@ -362,7 +360,7 @@ def test_remote_cannot_authorize_a_power_lease(app):
             app.remote(command)
     assert not app._is_active()
     app._hold_for(60)()
-    assert "Checking power settings" in app.remote("status")
+    assert "Keep the lid open" in app.remote("status")
     with pytest.raises(ValueError, match="menu bar"):
         app.remote("stop")
     assert app._is_active()
@@ -374,7 +372,7 @@ def test_remote_cannot_authorize_a_power_lease(app):
 def test_glass_timer_needs_a_live_display_hold(app, monkeypatch):
     from wakivo.gui import saver
     opened = []
-    monkeypatch.setattr(saver, "show", lambda controller, keys, guard: opened.append(controller))
+    monkeypatch.setattr(saver, "show", opened.append)
     app._show_saver()
     app._hold_for(3600)()
     app._show_saver()
@@ -404,51 +402,22 @@ def test_settings_readable_defaults(app, monkeypatch):
 
     monkeypatch.setattr(dialogs, "dialog", accept)
     for policy in (Policy(), Policy(closed=True)):
-        assert dialogs.preferences(3661, policy) == (3661, policy, ("Control + Shift", "G"), False)
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="native macOS timer")
-def test_dismissing_glass_timer_keeps_hold(app):
-    from wakivo.gui import saver
-    app._toggle_display()
-    app._hold_for(600)()
-    from types import SimpleNamespace
-    from AppKit import (NSEventModifierFlagShift, NSEventModifierFlagOption,
-                        NSScreen, NSMainMenuWindowLevel, NSDockWindowLevel)
-    cover = saver.Cover(app._controller, ("Option + Shift", "K"))
-    screen = NSScreen.mainScreen()
-    if not screen:
-        pytest.skip("No screen")
-    cover.windows = [saver.build_window(screen, cover) for _ in range(2)]
-    window = cover.windows[0]
-    event = SimpleNamespace(charactersIgnoringModifiers=lambda: "k",
-                            modifierFlags=lambda: NSEventModifierFlagShift)
-    try:
-        cover.tick(None)
-        assert window.frame() == screen.frame()
-        assert window.level() > max(NSMainMenuWindowLevel, NSDockWindowLevel)
-        assert window.isOpaque()
-        window.keyDown_(event)
-        assert len(cover.windows) == 2
-        event.modifierFlags = lambda: NSEventModifierFlagShift | NSEventModifierFlagOption
-        assert window.performKeyEquivalent_(event)
-        assert not cover.windows
-        assert app._controller.status().display
-    finally:
-        cover.dismiss()
+        assert dialogs.preferences(3661, policy) == (3661, policy)
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS timer")
-@pytest.mark.parametrize("guard", [False, True])
-def test_cover_stays_after_stop_and_cleans_up_observer(app, monkeypatch, guard):
-    from wakivo.gui import saver, shortcut
+def test_cover_stays_after_stop_and_cleans_up_observer(app, monkeypatch):
+    from wakivo.gui import saver
     app._toggle_display()
     app._hold_for(600)()
-    cover = saver.Cover(app._controller, shortcut.DEFAULT)
+    options = []
+    cover = saver.Cover(app._controller)
     monkeypatch.setattr(cover, "rebuild", lambda note: None)
     monkeypatch.setattr(saver.A, "NSApplication", type("App", (), {
         "sharedApplication": lambda: type("Stub", (), {
-            "activateIgnoringOtherApps_": lambda self, flag: None})()}))
+            "activateIgnoringOtherApps_": lambda self, flag: None,
+            "presentationOptions": lambda self: 0,
+            "setPresentationOptions_": lambda self, flags: options.append(flags)})()}))
     try:
         cover.start()
         assert cover.clock.isValid()
@@ -459,97 +428,40 @@ def test_cover_stays_after_stop_and_cleans_up_observer(app, monkeypatch, guard):
     finally:
         cover.dismiss()
     assert cover.clock is None and cover.observer is None
-
-
-def test_exit_shortcut_preferences():
-    from wakivo.gui import shortcut
-    assert shortcut.validated(["Option + Shift", "J"]) == ("Option + Shift", "J")
-    for invalid in (None, [], ["Command", "Q"], ["Control + Shift", ""]):
-        assert shortcut.validated(invalid) == shortcut.DEFAULT
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="native shortcut picker")
-def test_glass_picker_shows_saved_selection(monkeypatch):
-    from wakivo.gui import dialogs
-    from wakivo.gui.policy import Policy
-
-    def inspect(title, message, fields, manage=None):
-        controls = {}
-        tabs = dialogs.settings_tabs(fields, controls)
-        assert tabs.numberOfTabViewItems() == 4
-        assert controls["modifiers"].titleOfSelectedItem() == "Command + Shift"
-        assert controls["letter"].titleOfSelectedItem() == "T"
-        assert controls["letter"].numberOfItems() == 26
-
-    monkeypatch.setattr(dialogs, "dialog", inspect)
-    dialogs.preferences(3600, Policy(), ("Command + Shift", "T"))
+    assert options[0] and options[-1] == 0
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS Glass clock")
 def test_indefinite_clock_counts_from_session_start(app, monkeypatch):
-    from wakivo.gui import saver, shortcut
+    from wakivo.gui import saver
     from types import SimpleNamespace
     app._toggle_display()
     app._hold_open_ended()
     start = app._controller.status().started_at
     monkeypatch.setattr(saver, "time", SimpleNamespace(monotonic=lambda: start + 3661.9))
-    cover = saver.Cover(app._controller, shortcut.DEFAULT)
+    cover = saver.Cover(app._controller)
     assert cover.elapsed and cover.value() == "1:01:01"
     app._stop()
     assert cover.value() is None
 
 
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Glass input")
-def test_guard_routes_only_glass_input_and_allows_exit(app, monkeypatch):
-    from types import SimpleNamespace
-    from wakivo.gui import mac, saver, shortcut
-    A = saver.A
-    requests = []
-    monkeypatch.setattr(mac, "lock_screen", lambda: requests.append(True))
-    cover = saver.Cover(app._controller, shortcut.DEFAULT, True)
-    window = SimpleNamespace(cover=cover, orderOut_=lambda _: None)
-    event = SimpleNamespace(window=lambda: window, type=lambda: A.NSEventTypeKeyDown,
-                            charactersIgnoringModifiers=lambda: "x", modifierFlags=lambda: 0)
-    assert cover.handle_input(event) is event
-    assert not requests
-    cover.windows = [window]
-    assert cover.handle_input(event) is None
-    assert cover.handle_input(event) is None
-    assert len(requests) == 1
-    for kind in (A.NSEventTypeLeftMouseDown, A.NSEventTypeRightMouseDown,
-                 A.NSEventTypeOtherMouseDown, A.NSEventTypeScrollWheel):
-        cover.retry_after = 0
-        event.type = lambda: kind
-        assert cover.handle_input(event) is None
-    assert len(requests) == 5
-    cover.retry_after = 0
-    event.type = lambda: A.NSEventTypeKeyDown
-    event.charactersIgnoringModifiers = lambda: "g"
-    event.modifierFlags = lambda: A.NSEventModifierFlagControl | A.NSEventModifierFlagShift
-    assert cover.handle_input(event) is None
-    assert not cover.windows and len(requests) == 5
-
-
-@pytest.mark.skipif(sys.platform != "darwin", reason="macOS Glass input")
-def test_guard_lock_failure_keeps_cover_and_warns(app, monkeypatch):
-    from types import SimpleNamespace
-    from wakivo.gui import mac, saver, shortcut
-    def fail():
-        raise OSError("test")
-    monkeypatch.setattr(mac, "lock_screen", fail)
-    cover = saver.Cover(app._controller, shortcut.DEFAULT, True)
-    notices = []
-    window = SimpleNamespace(hint=SimpleNamespace(setStringValue_=notices.append))
-    cover.windows = [window]
-    cover.handle_input(SimpleNamespace(window=lambda: window,
-                                       type=lambda: saver.A.NSEventTypeLeftMouseDown))
-    assert cover.windows and "Lock failed" in notices[0]
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS secure session")
+def test_secure_mode_locks_only_on_explicit_action(app, monkeypatch):
+    from wakivo.gui import mac
+    locks = []
+    monkeypatch.setattr(mac, "lock_screen", lambda: locks.append(True))
+    app._secure()
+    app._hold_open_ended()
+    assert not locks
+    app._secure()
+    assert locks == [True] and app._is_active()
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper menu")
 def test_power_tab_button_routes_to_helper(app, monkeypatch):
     from wakivo.gui import dialogs, helper
-    from AppKit import NSButton
+    from AppKit import NSApplication, NSButton
+    NSApplication.sharedApplication()
     calls = []
     def manage(active):
         calls.append(active())
@@ -562,9 +474,72 @@ def test_power_tab_button_routes_to_helper(app, monkeypatch):
         tabs = dialogs.settings_tabs(fields, {}, target)
         view = tabs.tabViewItems()[2].view()
         button, = [v for v in view.subviews() if isinstance(v, NSButton)
-                   and v.title() == "Power Helper…"]
+                   and v.title() == "Closed-Lid & Battery Saver Setup…"]
         button.performClick_(None)
     monkeypatch.setattr(helper, "manage", manage)
     monkeypatch.setattr(dialogs, "dialog", inspect)
     app._settings()
     assert calls == [False] and not app._managing and not app._is_active()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="native Glass exit")
+@pytest.mark.parametrize("method", ["escape", "button", "click", "card"])
+def test_glass_exit_closes_all_windows_without_lock(app, monkeypatch, method):
+    from types import SimpleNamespace
+    from wakivo.gui import mac, saver
+    screen = saver.A.NSScreen.mainScreen()
+    if not screen:
+        pytest.skip("No screen")
+    monkeypatch.setattr(mac, "lock_screen", lambda: pytest.fail("Unexpected lock"))
+    app._toggle_display()
+    app._hold_open_ended()
+    cover = saver.Cover(app._controller)
+    cover.windows = [saver.build_window(screen, cover) for _ in range(2)]
+    window = cover.windows[1]
+    assert window.level() == saver.A.NSNormalWindowLevel and window.isOpaque()
+    assert window.frame() == screen.frame()
+    cover.tick(None)
+    if method == "escape":
+        window.keyDown_(SimpleNamespace(keyCode=lambda: 53))
+    elif method == "click":
+        window.mouseDown_(None)
+    elif method == "card":
+        view = window.contentView()
+        origin = window.card.frame().origin
+        hit = view.hitTest_((origin.x + 210, origin.y + 100))
+        assert hit == view
+        hit.mouseDown_(None)
+    else:
+        button, = [v for v in window.contentView().subviews() if isinstance(v, saver.A.NSButton)]
+        button.performClick_(None)
+    assert not cover.windows and app._is_active()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS timer actions")
+def test_menu_explains_timer_actions_and_prerequisites(app):
+    assert app._timer_label() == "Keep awake for 1h"
+    assert "Start a session" in app._glass_label()
+    app._hold_open_ended()
+    assert "Switch to" in app._timer_label()
+    assert "display on" in app._glass_label()
+    app._toggle_display()
+    assert "stopwatch" in app._glass_label()
+    app._hold_for(900)()
+    assert "Restart" in app._timer_label()
+    assert "countdown" in app._glass_label()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS battery settings")
+def test_battery_fields_accept_percent_and_explain_invalid_input(monkeypatch):
+    from wakivo.gui import dialogs
+    from wakivo.gui.policy import Policy
+
+    def fill(title, message, fields, manage):
+        return dict(default="1h", eco_at=entry, stop_at="10")
+
+    monkeypatch.setattr(dialogs, "dialog", fill)
+    entry = "40%"
+    assert dialogs.preferences(3600, Policy())[1] == Policy(eco_at=40, stop_at=10)
+    for entry in ("%", "101%", "no"):
+        with pytest.raises(ValueError, match="0 to 100"):
+            dialogs.preferences(3600, Policy())

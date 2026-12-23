@@ -4,6 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..native import setup
 
+SETUP_LABEL = "Closed-Lid & Battery Saver Setup…"
+
 
 def run(operation, title):
     """Keep the native event loop responsive during compilation and authorization."""
@@ -49,24 +51,24 @@ def choose(title, text, *buttons):
 def manage(active):
     try:
         while True:
-            state = run(setup.status, "Verifying Power Helper…")
+            state = run(setup.status, "Checking the sleep and battery helper…")
             if state not in (setup.ABSENT, setup.READY) or active():
-                reason = "Stop your session before making changes." if active() else ""
-                choose("Power Helper", (state + "\n" + reason).strip(), "Done")
+                reason = "End your session before installing or removing the helper." if active() else ""
+                choose("Sleep and battery helper", (state + "\n" + reason).strip(), "Done")
                 return
             install = state == setup.ABSENT
             action = "install" if install else "remove"
             label = "Install" if install else "Uninstall"
             description = (
-                "Optional for closed-lid wake and Low Power Mode. Requires Apple’s "
+                "Install this helper to keep your Mac awake with the lid closed or use Low Power Mode. Ordinary timers work without it. Requires Apple’s "
                 "Command Line Tools. This experimental helper is built locally from "
                 "your Wakivo package without a verified publisher signature."
                 if install else
                 "The helper responds for this account. To upgrade it, uninstall first, "
                 "then install again. Ordinary timers work without it."
             )
-            choice = choose("Power Helper · " + state, description,
-                            "Done", "Verify again", label + "…")
+            choice = choose("Sleep and battery helper · " + state, description,
+                            "Done", "Check again", label + "…")
             if choice == 1:
                 continue
             if choice != 2:
@@ -80,16 +82,16 @@ def manage(active):
                 "macOS will request administrator access to remove the service and "
                 "its files. Your session preferences will stay. Pending recovery blocks removal."
             )
-            if choose(label + " Power Helper?", details, "Cancel", label) != 1 or active():
+            if choose(label + " the sleep and battery helper?", details, "Cancel", label) != 1 or active():
                 return
-            result = run(lambda: setup.apply(action), "Setting up Power Helper…" if install
-                         else "Removing Power Helper…")
-            choose("Power Helper", result if install else "Uninstalled", "Done")
+            result = run(lambda: setup.apply(action), "Installing the sleep and battery helper…" if install
+                         else "Removing the sleep and battery helper…")
+            choose("Sleep and battery helper", result if install else "Uninstalled", "Done")
             return
     except setup.ToolsRequired:
         if choose("Apple’s Command Line Tools required",
                   "Open Apple’s installer to get the compiler. Once it finishes, "
-                  "return to Power Helper and choose Install again.",
+                  "return to setup and choose Install again.",
                   "Cancel", "Open Apple Installer…") == 1:
             try:
                 subprocess.run(["/usr/bin/xcode-select", "--install"], check=True,
@@ -98,7 +100,7 @@ def manage(active):
                 choose("Could not start Apple’s installer",
                        "Check Software Update for Command Line Tools.", "Done")
     except setup.SetupError as error:
-        choose("Power Helper", str(error), "Done")
+        choose("Sleep and battery helper", str(error), "Done")
     except (OSError, subprocess.SubprocessError):
-        choose("Power Helper", "Could not complete setup. Check Apple’s Command Line Tools "
+        choose("Sleep and battery helper", "Could not complete setup. Check Apple’s Command Line Tools "
                "and verify helper status before retrying.", "Done")

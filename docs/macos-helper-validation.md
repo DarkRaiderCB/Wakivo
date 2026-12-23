@@ -129,7 +129,7 @@ the idle helper and review a new kit for each upgrade.
 
 ### Menu installation on an evaluation Mac
 
-Open **Power Helper…** from the menu or the Power tab. Verification checks
+Choose **Closed-Lid & Battery Saver Setup…** from the menu or from the **Lid closed** or **Battery & heat** tab. Verification checks
 file ownership and permissions, checks for a recovery journal and asks the
 installed client for status. The installer refuses to replace existing files.
 Stop sessions and wait for recovery before removing or upgrading the helper.

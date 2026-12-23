@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.2.0 (unreleased)
+## 0.3.0
+
+- On macOS, `wakivo-gui` creates and opens Wakivo.app. Run it again after upgrading to refresh the launcher. Existing sessions should be stopped before upgrading.
+- Show a full-screen countdown or stopwatch across connected displays. Click anywhere or press Escape to return to work. For privacy, use **Lock Mac & Keep Awake** and confirm the lock screen appears.
+- Find timer, lid, battery, heat and app controls in separate settings tabs. The menu now explains how to enable the full-screen timer.
+- Use **Closed-Lid & Battery Saver Setup** to install, check or remove the experimental helper. Installation requires Apple’s Command Line Tools and explicit administrator approval. The locally signed launcher does not verify the publisher. Review the [trust and installation notes](docs/macos-helper-validation.md#trust-and-installation) before use.
+- **Check for updates** now checks PyPI when clicked. This fixes a failed lookup when a published version has no GitHub release.
+
+## 0.2.0
 
 ### macOS sessions
 

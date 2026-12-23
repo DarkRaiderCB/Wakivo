@@ -1,9 +1,9 @@
-"""A temporary countdown on all screens. No power or security changes."""
+"""A visual timer. Only macOS can secure the desktop."""
 import math
 import time
 
 import AppKit as A
-from . import shortcut
+import objc
 
 
 def clock_text(status, generation):
@@ -24,6 +24,12 @@ rgb = A.NSColor.colorWithSRGBRed_green_blue_alpha_
 
 
 class WakivoBackdrop(A.NSView):
+    def acceptsFirstMouse_(self, event):
+        return True
+
+    def mouseDown_(self, event):
+        self.window().exitGlass_(self)
+
     def drawRect_(self, rect):
         gradient = A.NSGradient.alloc().initWithColors_([
             rgb(.025, .05, .12, 1), rgb(.10, .28, .39, 1), rgb(.13, .09, .25, 1)
@@ -32,6 +38,10 @@ class WakivoBackdrop(A.NSView):
 
 
 class WakivoGlassCard(A.NSView):
+    def hitTest_(self, point):
+        # Let clicks on the labels reach the backdrop.
+        return None
+
     def drawRect_(self, rect):
         path = A.NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(
             A.NSInsetRect(self.bounds(), 1, 1), 38, 38)
@@ -42,46 +52,34 @@ class WakivoGlassCard(A.NSView):
         path.stroke()
 
 
-def matches(event, keys):
-    shift = A.NSEventModifierFlagShift
-    control = A.NSEventModifierFlagControl
-    option = A.NSEventModifierFlagOption
-    command = A.NSEventModifierFlagCommand
-    mask = shift | control | option | command
-    required = (control, option, command)[shortcut.MODIFIERS.index(keys[0])] | shift
-    return ((event.modifierFlags() & mask) == required
-            and (event.charactersIgnoringModifiers() or "").upper() == keys[1])
-
-
 class WakivoTimerWindow(A.NSWindow):
     def canBecomeKeyWindow(self):
         return True
 
-    def performKeyEquivalent_(self, event):
-        if self.cover and matches(event, self.cover.keys):
+    def cancelOperation_(self, sender):
+        self.exitGlass_(sender)
+
+    def exitGlass_(self, sender):
+        if self.cover:
             self.cover.dismiss()
-            return True
-        return False
 
     def keyDown_(self, event):
-        self.performKeyEquivalent_(event)
+        if event.keyCode() == 53:
+            self.exitGlass_(self)
+        else:
+            objc.super(WakivoTimerWindow, self).keyDown_(event)
 
     def mouseDown_(self, event):
-        self.makeKeyWindow()
+        self.exitGlass_(self)
 
 
 class Cover:
-    def __init__(self, controller, keys, guard=False):
+    def __init__(self, controller):
         self.controller = controller
         status = controller.status()
         self.generation = status.generation
         self.elapsed = status.remaining is None
-        self.guard = guard
-        self.monitor = None
-        self.retry_after = 0.0
-        self.hint = ("Other keys, clicks or scrolling lock your Mac" if guard
-                     else "Use your exit shortcut to return")
-        self.keys = keys
+        self.presentation = None
         self.windows = []
         self.clock = self.observer = None
 
@@ -92,33 +90,21 @@ class Cover:
         self.observer = A.NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
             A.NSApplicationDidChangeScreenParametersNotification, None, None, self.rebuild)
         self.clock = A.NSTimer.scheduledTimerWithTimeInterval_repeats_block_(1, True, self.tick)
-        if self.guard:
-            mask = (A.NSEventMaskKeyDown | A.NSEventMaskLeftMouseDown |
-                    A.NSEventMaskRightMouseDown | A.NSEventMaskOtherMouseDown |
-                    A.NSEventMaskScrollWheel)
-            self.monitor = A.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
-                mask, self.handle_input)
         app.activateIgnoringOtherApps_(True)
+        self.presentation = app.presentationOptions()
+        app.setPresentationOptions_(self.presentation | A.NSApplicationPresentationHideDock |
+                                    A.NSApplicationPresentationHideMenuBar)
         self.rebuild(None)
 
-    def handle_input(self, event):
-        # Only our own windows. Never observe keystrokes in other applications.
-        if event.window() not in self.windows:
-            return event
-        if event.type() == A.NSEventTypeKeyDown and matches(event, self.keys):
-            self.dismiss()
-            return None
-        now = time.monotonic()
-        if now >= self.retry_after:
-            self.retry_after = now + 2
-            try:
-                from .mac import lock_screen
-                lock_screen()
-            except (ImportError, AttributeError, OSError):
-                self.hint = "Lock failed. Press Control + Command + Q"
-                for window in self.windows:
-                    window.hint.setStringValue_(self.hint)
-        return None
+    def restore_presentation(self):
+        if self.presentation is not None:
+            A.NSApplication.sharedApplication().setPresentationOptions_(self.presentation)
+            self.presentation = None
+
+    def focus(self):
+        if self.windows:
+            A.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+            self.windows[0].makeKeyAndOrderFront_(None)
 
     def value(self):
         return clock_text(self.controller.status(), self.generation)
@@ -127,15 +113,12 @@ class Cover:
         if not self.clock:
             return
         old = self.windows
-        self.windows = []
-        for screen in A.NSScreen.screens():
-            window = build_window(screen, self)
-            self.windows.append(window)
+        self.windows = [build_window(screen, self) for screen in A.NSScreen.screens()]
         self.tick(None)
         for window in self.windows:
             window.orderFrontRegardless()
-        if self.windows and A.NSApplication.sharedApplication().isActive():
-            self.windows[0].makeKeyWindow()
+        if A.NSApplication.sharedApplication().isActive():
+            self.focus()
         self.remove(old)
 
     def remove(self, windows):
@@ -144,9 +127,7 @@ class Cover:
             window.orderOut_(None)
 
     def dismiss(self):
-        if self.monitor is not None:
-            A.NSEvent.removeMonitor_(self.monitor)
-            self.monitor = None
+        self.restore_presentation()
         if self.clock:
             self.clock.invalidate()
             self.clock = None
@@ -166,10 +147,11 @@ class Cover:
                                          (bounds.height - 200)/2 + 22*math.cos(t/13)))
 
 
-def show(controller, keys, guard=False):
-    cover = Cover(controller, keys, guard)
+def show(controller):
+    cover = Cover(controller)
     try:
         cover.start()
+        return cover
     except Exception:
         cover.dismiss()
         raise
@@ -181,7 +163,8 @@ def build_window(screen, cover):
         screen.frame(), A.NSWindowStyleMaskBorderless, A.NSBackingStoreBuffered, False)
     window.setReleasedWhenClosed_(False)
     window.cover = cover
-    window.setLevel_(A.NSScreenSaverWindowLevel)
+    window.setLevel_(A.NSNormalWindowLevel)
+    window.setCanHide_(True)
     window.setOpaque_(True)
     window.setHidesOnDeactivate_(False)
     window.setCollectionBehavior_(A.NSWindowCollectionBehaviorCanJoinAllSpaces |
@@ -192,9 +175,14 @@ def build_window(screen, cover):
     window.setContentView_(view)
     card = window.card = WakivoGlassCard.alloc().initWithFrame_(((0, 0), (420, 200)))
     view.addSubview_(card)
-    title = "WAKIVO    /    ELAPSED" if cover.elapsed else "WAKIVO    /    TIME LEFT"
+    button = A.NSButton.buttonWithTitle_target_action_(
+        "Close timer", window, b"exitGlass:")
+    x = (view.bounds().size.width - 200) / 2
+    button.setFrame_(((x, 36), (200, 36)))
+    view.addSubview_(button)
+    title = "WAKIVO    /    TIME AWAKE" if cover.elapsed else "WAKIVO    /    TIME LEFT"
     for text, size, y in ((title, 13, 150),
-                          (value, 68, 62), (cover.hint, 14, 23)):
+                          (value, 68, 62), ("Click or press Esc to close", 14, 23)):
         label = A.NSTextField.labelWithString_(text)
         label.setFrame_(((0, y), (420, size * 1.3)))
         label.setAlignment_(A.NSTextAlignmentCenter)
@@ -202,8 +190,6 @@ def build_window(screen, cover):
         size = min(size, 630 / len(text))
         label.setFont_(A.NSFont.monospacedDigitSystemFontOfSize_weight_(size, 0))
         card.addSubview_(label)
-        if text == cover.hint:
-            window.hint = label
         if text == value:
             window.label = label
     return window

@@ -107,7 +107,7 @@ Two things that will be pushed back on:
 - **New runtime dependencies.** The CLI has none, and that is a feature worth
   keeping. GUI-only dependencies belong in the `gui` extra.
 - **Background network access.** Only an explicit click on Check for
-  updates may query GitHub for a release. Keep telemetry and automatic
+  updates may query PyPI for a release. Keep telemetry and automatic
   downloads out of the app.
 
 ## Reporting a bug

@@ -1,12 +1,10 @@
 """Native sheets for the menu-bar app, invoked on the main thread."""
-from string import ascii_uppercase
-from AppKit import NSPopUpButton
-from . import shortcut
 from Foundation import NSObject
 from AppKit import (NSTabView, NSTabViewItem, NSAlert, NSAlertFirstButtonReturn, NSApplication, NSButton,
                     NSTextField, NSView)
 
 from .control import duration
+from .helper import SETUP_LABEL
 from .policy import Policy
 
 
@@ -24,22 +22,16 @@ def form(fields, controls, hint="", height=None):
             caption.setFrame_(((8, y), (175, 23)))
             view.addSubview_(caption)
             frame = ((184, y), (235, 25))
-            if key in ("modifiers", "letter"):
-                field = NSPopUpButton.alloc().initWithFrame_pullsDown_(frame, False)
-                choices = shortcut.MODIFIERS if key == "modifiers" else ascii_uppercase
-                field.addItemsWithTitles_(list(choices))
-                field.selectItemWithTitle_(value)
-            else:
-                field = NSTextField.alloc().initWithFrame_(frame)
-                field.setStringValue_(str(value))
-                if key in ("eco_at", "stop_at"):
-                    field.setPlaceholderString_("40% with lid mode" if key == "eco_at"
-                                                else "10% with lid mode")
+            field = NSTextField.alloc().initWithFrame_(frame)
+            field.setStringValue_(str(value))
+            if key in ("eco_at", "stop_at"):
+                field.setPlaceholderString_("40% in closed-lid mode" if key == "eco_at"
+                                            else "10% in closed-lid mode")
         controls[key] = field
         view.addSubview_(field)
     if hint:
         note = NSTextField.wrappingLabelWithString_(hint)
-        note.setFrame_(((8, 6), (410, 58)))
+        note.setFrame_(((8, 4), (420, 66)))
         view.addSubview_(note)
     return view
 
@@ -50,28 +42,28 @@ class WakivoHelperAction(NSObject):
 
 
 def settings_tabs(fields, controls, manager=None):
-    tabs = NSTabView.alloc().initWithFrame_(((0, 0), (456, 300)))
+    tabs = NSTabView.alloc().initWithFrame_(((0, 0), (482, 348)))
     groups = [
-        ("◷  Timer", ("default", "modifiers", "letter", "glass_lock"),
-         "Glass counts up for indefinite sessions. Use your shortcut to exit, "
-         "even after time runs out. For security, lock your Mac with ⌃⌘Q."),
-        ("▱  Lid", ("closed", "eco_lid", "lock", "dark", "mute"),
-         "Start with the lid open. Keep your Mac ventilated. Lock, dim and mute "
-         "are skipped with an external display."),
-        ("⚡  Power", ("eco_at", "stop_at", "thermal"),
-         "Blank on battery uses 40% and 10% in closed-lid mode, or off otherwise. "
-         "Closed-lid mode always protects against heat."),
-        ("▦  Apps", ("freeze", "protect"),
-         "Enter comma-separated bundle IDs, such as com.apple.Music. "
-         "Protected apps stay running when the lid closes."),
+        ("◷  Timer", ("default",),
+         "Enter a time like 45m or 1h 30m. Click the full-screen timer or press Esc to close it. "
+         "Closing the timer leaves the session running."),
+        ("▱  Lid closed", ("closed", "eco_lid", "lock", "dark", "mute"),
+         "Start with the lid open. Keep your Mac ventilated. With an external display, "
+         "only the stay-awake option applies here."),
+        ("⚡  Battery & heat", ("eco_at", "stop_at", "thermal"),
+         "Enter battery percentages. Blank or 0 uses 40% and 10% in closed-lid mode or disables the limits otherwise. "
+         "Closed-lid mode always checks heat."),
+        ("▦  Pause apps", ("freeze", "protect"),
+         "Enter app IDs like com.apple.Music. Separate them with commas. "
+         "Wakivo skips these actions with an external display."),
     ]
     for title, keys, hint in groups:
         tab = NSTabViewItem.alloc().initWithIdentifier_(keys[0])
         tab.setLabel_(title)
-        view = form({k: fields[k] for k in keys}, controls, hint, 248)
-        if keys[0] == "eco_at" and manager is not None:
-            button = NSButton.buttonWithTitle_target_action_("Power Helper…", manager, b"manage:")
-            button.setFrame_(((6, 83), (160, 32)))
+        view = form({k: fields[k] for k in keys}, controls, hint, 294)
+        if keys[0] in ("closed", "eco_at") and manager is not None:
+            button = NSButton.buttonWithTitle_target_action_(SETUP_LABEL, manager, b"manage:")
+            button.setFrame_(((6, 74), (320, 32)))
             view.addSubview_(button)
         tab.setView_(view)
         tabs.addTabViewItem_(tab)
@@ -89,7 +81,10 @@ def dialog(title, message, fields=None, manage=None):
     alert = NSAlert.alloc().init()
     alert.setMessageText_(title)
     alert.setInformativeText_(message)
-    alert.addButtonWithTitle_("OK")
+    primary = "OK"
+    if fields:
+        primary = "Save settings" if "default" in fields else "Start timer"
+    alert.addButtonWithTitle_(primary)
     controls = {}
     if fields:
         alert.addButtonWithTitle_("Cancel")
@@ -104,41 +99,39 @@ def dialog(title, message, fields=None, manage=None):
     NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
     if alert.runModal() != NSAlertFirstButtonReturn:
         return None
-    return {k: str(v.titleOfSelectedItem()) if isinstance(v, NSPopUpButton)
-            else bool(v.state()) if isinstance(v, NSButton) else str(v.stringValue())
+    return {k: bool(v.state()) if isinstance(v, NSButton) else str(v.stringValue())
             for k, v in controls.items()}
 
 
 def custom():
-    result = dialog("Keep awake for", "Combine days, hours and minutes, e.g. 1d 2h 30m.",
+    result = dialog("How long should your Mac stay awake?", "Try 45m, 1h 30m or 2d.",
                     {"duration": ("Duration", "1h")})
     if result:
         return duration(result["duration"])
 
 
-def preferences(seconds, p, keys=shortcut.DEFAULT, guard=False, manage=None):
+def preferences(seconds, p, manage=None):
     fields = {
-        "default": ("Default timer", readable(seconds)),
-        "modifiers": ("Exit Glass timer", keys[0]),
-        "letter": ("Plus key", keys[1]),
-        "glass_lock": ("Lock Mac on other keys, clicks or scrolling in Glass", guard),
-        "closed": ("Prevent sleep with the lid closed", p.closed),
-        "eco_lid": ("Low Power Mode when closed", p.eco_lid),
-        "eco_at": ("Low Power below (%)", str(p.eco_at or "")),
-        "stop_at": ("Stop below (%)", str(p.stop_at or "")),
-        "thermal": ("Low Power at serious heat, stop at critical heat", p.thermal),
-        "lock": ("Lock when closed", p.lock),
-        "dark": ("Dim screen and keyboard when closed", p.dark),
-        "mute": ("Mute when closed", p.mute),
-        "freeze": ("Pause on close", p.freeze),
+        "default": ("Default duration", readable(seconds)),
+        "closed": ("Keep my Mac awake with the lid closed", p.closed),
+        "eco_lid": ("Turn on Low Power Mode when I close the lid", p.eco_lid),
+        "eco_at": ("Low Power Mode below", str(p.eco_at or "")),
+        "stop_at": ("End session below", str(p.stop_at or "")),
+        "thermal": ("Use Low Power Mode if hot. Stop if critically hot.", p.thermal),
+        "lock": ("Lock my Mac when I close the lid", p.lock),
+        "dark": ("Dim the screen and keyboard when I close the lid", p.dark),
+        "mute": ("Mute sound when I close the lid", p.mute),
+        "freeze": ("Pause when lid closes", p.freeze),
         "protect": ("Never pause", p.protect),
     }
-    message = "Closed-lid wake and Low Power Mode require Power Helper in the Power tab."
+    message = "To keep your Mac awake with the lid closed or use Low Power Mode, choose Setup under Lid closed or Battery & heat."
     values = dialog("Session settings", message, fields, manage)
     if values:
         seconds = duration(values.pop("default"))
         for key in ("eco_at", "stop_at"):
-            values[key] = int(values[key].strip() or "0")
-        keys = shortcut.validated((values.pop("modifiers"), values.pop("letter")))
-        guard = values.pop("glass_lock")
-        return seconds, Policy(**values), keys, guard
+            raw = values[key].strip()
+            text = raw.removesuffix("%").strip()
+            if raw and (not text.isdecimal() or len(text) > 3 or int(text) > 100):
+                raise ValueError("Enter a battery percentage from 0 to 100.")
+            values[key] = int(text or "0")
+        return seconds, Policy(**values)

@@ -5,7 +5,13 @@
 #include "settings.h"
 
 // All callbacks run on the main queue. One client owns a bounded lease.
+static xpc_connection_t listener;
 static xpc_connection_t owner;
+#ifdef WAKIVO_TEST
+#define TRACE(stage) fprintf(stderr, "stage %s\n", stage)
+#else
+#define TRACE(stage) ((void)0)
+#endif
 static uid_t allowed;
 static uint64_t end, heartbeat, permitted;
 static BOOL recovering;
@@ -70,7 +76,9 @@ static int handle(xpc_connection_t peer, xpc_object_t message) {
 }
 
 static void acceptPeer(xpc_connection_t peer) {
+    TRACE("peer");
     if (requireBuild(peer, @CLIENT)) {
+        TRACE("rejected");
         xpc_connection_cancel(peer);
         return;
     }
@@ -82,9 +90,11 @@ static void acceptPeer(xpc_connection_t peer) {
                 return;
             }
             if (xpc_get_type(message) != XPC_TYPE_DICTIONARY) return;
+            TRACE("message");
             xpc_object_t reply = xpc_dictionary_create_reply(message);
             if (!reply) return;
             xpc_dictionary_set_int64(reply, "result", handle(peer, message));
+            TRACE("reply");
             xpc_connection_send_message(peer, reply);
         }
     });
@@ -97,14 +107,16 @@ int main(int argc, char **argv) {
     if (!allowed) return 1;
     umask(077);
     @autoreleasepool {
+        TRACE("starting");
         finish();
         dispatch_queue_t queue = dispatch_get_main_queue();
-        xpc_connection_t listener = xpc_connection_create_mach_service(
+        listener = xpc_connection_create_mach_service(
             SERVICE, queue, XPC_CONNECTION_MACH_SERVICE_LISTENER);
         xpc_connection_set_event_handler(listener, ^(xpc_object_t peer) {
             if (xpc_get_type(peer) == XPC_TYPE_CONNECTION) acceptPeer(peer);
         });
         xpc_connection_activate(listener);
+        TRACE("listening");
         static dispatch_source_t timer;
         timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, queue);
         dispatch_source_set_timer(timer, DISPATCH_TIME_NOW, NSEC_PER_SEC, 0);

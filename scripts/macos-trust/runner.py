@@ -3,6 +3,7 @@ import json
 import os
 import plistlib
 import pwd
+import re
 import subprocess
 import sys
 import tempfile
@@ -106,6 +107,7 @@ def main(folder):
     plist = folder / "job.plist"
     plist.write_bytes(plistlib.dumps({
         "Label": LABEL, "ProgramArguments": [str(BASE / "helper"), str(uid)],
+        "StandardErrorPath": str(BASE / "trace"),
         "MachServices": {LABEL: True}, "KeepAlive": True, "ThrottleInterval": 2,
     }))
     state = folder / "initial"
@@ -120,7 +122,14 @@ def main(folder):
         install(plist, PLIST, "644")
         sudo(CTL, "bootstrap", "system", PLIST)
         check("system daemon bootstrapped", True)
-        exercise()
+        try:
+            exercise()
+        except Exception:
+            info = sudo(CTL, "print", DOMAIN, check=False).stdout
+            print(re.findall(r"(?:state|last exit code|runs|last terminating signal) = [a-zA-Z0-9 ]+", info)[:6])
+            events = sudo("/bin/cat", BASE / "trace", check=False).stdout
+            print(re.findall(r"^stage (starting|listening|peer|rejected|message|reply)$", events, re.M)[-20:])
+            raise
     finally:
         sudo(CTL, "bootout", DOMAIN, check=False)
         check("daemon unloaded", sudo(CTL, "print", DOMAIN, check=False).returncode != 0)

@@ -110,6 +110,9 @@ def test_confirmation_leaves_screen_during_live_session(tmp_path):
     import time
 
     quartz = pytest.importorskip("Quartz")
+    session = quartz.CGSessionCopyCurrentDictionary() or {}
+    print("Window session", "console", bool(session.get("kCGSessionOnConsoleKey")),
+          "locked", bool(session.get("CGSSessionScreenIsLocked")))
     from .gui_helpers import build_confirmation_probe
     probe = build_confirmation_probe(tmp_path)
     with subprocess.Popen([probe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,

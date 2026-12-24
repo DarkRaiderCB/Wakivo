@@ -6,7 +6,9 @@
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        fprintf(stderr, "probe: main\n");
         [NSApplication sharedApplication];
+        fprintf(stderr, "probe: screens=%lu\n", (unsigned long)NSScreen.screens.count);
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
         [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert = [NSAlert new];
@@ -20,13 +22,18 @@ int main(int argc, char **argv) {
         NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
             if (!alert.window.visible) return;
             NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
-            if (!shown) shown = now;
+            if (!shown) {
+                fprintf(stderr, "probe: visible\n");
+                shown = now;
+            }
             if (now - shown < 0.8) return;
             [t invalidate];
             [alert.buttons[1] performClick:nil];
         }];
         [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
+        fprintf(stderr, "probe: presenting\n");
         if (!confirmSession(alert)) return 4;
+        fprintf(stderr, "probe: dismissed\n");
         // A real mouse dismissal can stop the outer loop after runModal returns.
         // performClick alone does not exercise this path.
         dispatch_async(dispatch_get_main_queue(), ^{ CFRunLoopStop(CFRunLoopGetMain()); });

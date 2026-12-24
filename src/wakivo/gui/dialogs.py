@@ -130,7 +130,7 @@ def settings_tabs(fields, controls, manager=None):
         ("Session length", ("default", "approval_hours"),
          "Closed-lid wake and Low Power Mode need approval. Choose how long they can run before "
          "the session ends. A shorter timer still ends first."),
-        ("▱  Lid closed", ("closed", "eco_lid", "lock", "dark", "mute"),
+        ("▱  Lid closed", ("closed", "eco_lid", "lock", "mute"),
          "Start with the lid open. Keep your Mac ventilated. With an external display, "
          "only the stay-awake option applies here."),
         ("⚡  Battery & heat", ("eco_at", "stop_at", "thermal"),
@@ -213,7 +213,6 @@ def preferences(seconds, p, manage=None):
         "stop_at": ("End session below", str(p.stop_at or "")),
         "thermal": ("Use Low Power Mode if hot. Stop if critically hot.", p.thermal),
         "lock": ("Lock my Mac when I close the lid", p.lock),
-        "dark": ("Dim the screen and keyboard when I close the lid", p.dark),
         "mute": ("Mute sound when I close the lid", p.mute),
         "freeze": ("Pause when lid closes", p.freeze),
         "protect": ("Never pause", p.protect),

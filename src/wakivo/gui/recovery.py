@@ -119,7 +119,6 @@ class Monitor:
         self.retry = 0
         self.lease = power.Lease()
         self.owned_sleep = False
-        self.samples = {}
 
     def restore(self):
         try:
@@ -132,7 +131,6 @@ class Monitor:
 
     def restore_user_settings(self):
         self.locked = False
-        self.samples = {}
         if not self.handle and not JOURNAL.exists():
             return
         with self.handle or acquire() as handle:
@@ -176,17 +174,9 @@ class Monitor:
                 self.app.warn("Screen lock failed. Lock your Mac manually.")
                 raise OSError("Screen lock failed") from error
             self.locked = True
-        desired = mac.targets(effects - {"dark"}, p)
+        desired = mac.targets(effects, p)
         if "mute" in effects and not any(k.startswith("mute:") for k in desired):
             self.app.warn("This audio output could not be muted.")
-        if not p.dark:
-            self.samples.clear()
-        elif not sample.lid:
-            self.samples = mac.brightness_samples()
-        elif "dark" in effects:
-            if not self.samples:
-                self.app.warn("Open the lid so Wakivo can check screen brightness before dimming.")
-            desired.update(dict.fromkeys(self.samples, 0))
         if desired and not self.handle:
             self.handle = acquire()
             if JOURNAL.exists():
@@ -199,7 +189,7 @@ class Monitor:
                     raise OSError("Session ended")
                 mac.setting(key, value)
 
-            if reconcile(JOURNAL, desired, mac.setting, apply, samples=self.samples):
+            if reconcile(JOURNAL, desired, mac.setting, apply):
                 raise OSError("Change failed")
 
     def run(self):

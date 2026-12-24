@@ -32,7 +32,7 @@ def sample(p):
         elif on_battery or "AC Power" not in text:
             raise ValueError("Battery unavailable")
     lid = False
-    if p.closed or p.eco_lid or p.lock or p.mute or p.dark or p.freeze:
+    if p.closed or p.eco_lid or p.lock or p.mute or p.freeze:
         text = output("/usr/sbin/ioreg", "-r", "-k", "AppleClamshellState", "-d", "1")
         match = re.search(r'"AppleClamshellState" = (Yes|No)', text)
         if not match:
@@ -80,6 +80,7 @@ def private(name):
 
 
 def screen(display, value):
+    """Recover display changes recorded by older versions only."""
     if platform.mac_ver()[0].split(".")[0] not in {"26", "27"}:
         raise OSError("Display API unverified on this macOS version")
     import Quartz
@@ -98,6 +99,7 @@ def screen(display, value):
 
 @cache
 def keyboard():
+    """Recover keyboard changes recorded by older versions only."""
     import objc
     private("CoreBrightness")
     client = objc.lookUpClass("KeyboardBrightnessClient")
@@ -105,37 +107,11 @@ def keyboard():
         "isKeyboardBuiltIn_": b"B@:Q",
         "brightnessForKeyboard_": b"f@:Q",
         "setBrightness_forKeyboard_": b"B@:fQ",
-        "copyKeyboardBacklightIDs": b"@@:",
-        "isBacklightDimmedOnKeyboard_": b"B@:Q",
     }
     for method, signature in signatures.items():
         if getattr(getattr(client, method, None), "signature", None) != signature:
             raise OSError("Keyboard API changed")
     return client.alloc().init()
-
-
-def brightness_samples():
-    import Quartz
-    samples = {}
-    status, displays, _ = Quartz.CGGetOnlineDisplayList(32, None, None)
-    if not status:
-        for display in displays:
-            if Quartz.CGDisplayIsBuiltin(display) and not Quartz.CGDisplayIsAsleep(display):
-                key = f"screen:{display}"
-                try:
-                    samples[key] = setting(key)
-                except (AttributeError, OSError):
-                    pass
-    try:
-        client = keyboard()
-        for device in client.copyKeyboardBacklightIDs() or ():
-            if client.isKeyboardBuiltIn_(device) and not client.isBacklightDimmedOnKeyboard_(device):
-                key = f"keys:{device}"
-                samples[key] = setting(key)
-    except Exception:
-        # No compatible backlight. Leave any display sample usable.
-        pass
-    return samples
 
 
 @cache

@@ -533,7 +533,7 @@ class TrayApp:
                 if recovery.PREFS.exists():
                     data = json.loads(recovery.PREFS.read_text())
                     self.default = control.duration(str(data["default"]))
-                    self.policy = Policy(**data["policy"])
+                    self.policy = Policy.from_saved(data["policy"])
             except (OSError, KeyError, ValueError, TypeError):
                 self.warn("Could not load your session settings")
             monitor = threading.Thread(target=recovery.Monitor(self).run, daemon=True)

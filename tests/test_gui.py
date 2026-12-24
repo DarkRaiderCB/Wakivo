@@ -703,7 +703,7 @@ def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkey
         worker.start()
     try:
         menu.presets[900].performClick_(None)
-        assert wait_until(lambda: app.power_ready and "left" in menu.status.stringValue())
+        assert wait_until(lambda: app.power_ready and "left" in menu.status.stringValue(), timeout=30)
         first = monitor.lease.child
         assert first.poll() is None and app._choice == 900
         menu.custom.setStringValue_("6s")
@@ -721,6 +721,7 @@ def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkey
         assert all(t is threading.main_thread() for t in app._icon.update_threads)
         assert all(worker.is_alive() for worker in workers)
     finally:
+        app._controller.stop()  # Cancel an outstanding dialog if an assertion failed.
         app._stopping.set()
         app.changed.set()
         for worker in workers:

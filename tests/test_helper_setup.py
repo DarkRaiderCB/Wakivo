@@ -125,7 +125,7 @@ def test_confirmation_leaves_screen_during_live_session(tmp_path):
             assert child.stdout.readline() == line
 
         try:
-            deadline = time.monotonic() + 6
+            deadline = time.monotonic() + 30
             while not visible():
                 assert child.poll() is None and time.monotonic() < deadline
                 time.sleep(0.03)

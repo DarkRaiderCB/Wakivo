@@ -8,12 +8,21 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        [NSApp activateIgnoringOtherApps:YES];
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Wakivo UI test";
         alert.informativeText = @"Closes automatically. No settings will change.";
         [alert addButtonWithTitle:@"Test cancel"];
         [alert addButtonWithTitle:@"Test allow"];
-        NSTimer *timer = [NSTimer timerWithTimeInterval:0.8 repeats:NO block:^(NSTimer *t) {
+        // The Intel runner can take several seconds to present its first
+        // window. Start the click delay only after AppKit orders it onscreen.
+        __block NSTimeInterval shown = 0;
+        NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
+            if (!alert.window.visible) return;
+            NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+            if (!shown) shown = now;
+            if (now - shown < 0.8) return;
+            [t invalidate];
             [alert.buttons[1] performClick:nil];
         }];
         [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];

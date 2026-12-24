@@ -652,3 +652,14 @@ def test_settings_unlock_after_verified_install_without_reopening(monkeypatch):
     dialogs.NSApplication.sharedApplication()
     monkeypatch.setattr(dialogs, "dialog", inspect)
     dialogs.preferences(3600, Policy())
+
+
+def test_timer_label_preserves_seconds_and_protected_limit(app):
+    from wakivo.gui.policy import Policy
+    app.default = 90
+    assert app._timer_label() == "Keep awake for 1m 30s"
+    app._hold_open_ended()
+    assert app._open_label() == "Keep awake until I stop"
+    app.policy = Policy(thermal=True)
+    assert "4h" in app._open_label() and "4h" in app._status_text()
+    app._stop()

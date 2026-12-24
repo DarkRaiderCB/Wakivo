@@ -8,7 +8,7 @@ from AppKit import (NSTabView, NSTabViewItem, NSAlert, NSAlertFirstButtonReturn,
                     NSTextField, NSView)
 
 from ..native import setup
-from .control import duration
+from .control import duration, readable
 from .helper import SETUP_LABEL
 from .policy import Policy
 
@@ -139,13 +139,6 @@ def settings_tabs(fields, controls, manager=None):
     if manager is not None:
         manager.display(None)
     return tabs
-
-
-def readable(seconds):
-    hours, remainder = divmod(int(seconds), 3600)
-    minutes, secs = divmod(remainder, 60)
-    return " ".join(f"{n}{unit}" for n, unit in
-                    ((hours, "h"), (minutes, "m"), (secs, "s")) if n)
 
 
 def dialog(title, message, fields=None, manage=None):

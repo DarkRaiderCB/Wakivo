@@ -92,6 +92,7 @@ class WakivoPanel(A.NSObject):
         self.end.setEnabled_(active)
         self.lock.setEnabled_(active)
         self.display.setState_(int(app._keep_display))
+        self.indefinite.setTitle_(app._open_label())
         self.indefinite.setState_(int(app._choice == OPEN_ENDED))
         for seconds, button in self.presets.items():
             button.setTitle_(("✓ " if app._choice == seconds else "") + _humanize(seconds))

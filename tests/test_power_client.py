@@ -128,3 +128,24 @@ def test_single_sleep_decision_for_new_and_legacy_helpers(marker, expected, monk
     monitor.restore()
     monitor.restore()
     assert calls == expected
+
+
+def test_cancel_then_retry_without_recovery_delay(monkeypatch):
+    from wakivo.gui import recovery
+    cancelled = Child(b"")
+    cancelled.wait = lambda timeout: 4
+    children = iter([cancelled, Child()])
+    monkeypatch.setattr(power.subprocess, "Popen", lambda *a, **kw: next(children))
+    monkeypatch.setattr(power.select, "select", lambda streams, *a: (streams, [], []))
+    events = []
+    controller = SimpleNamespace(status=ACTIVE.status, stop=lambda: events.append("stop"))
+    monitor = recovery.Monitor(SimpleNamespace(_controller=controller))
+    monkeypatch.setattr(recovery.mac, "sample", lambda p: None)
+    monkeypatch.setattr(recovery, "plan", lambda *a: (set(), False, None))
+    monkeypatch.setattr(monitor, "restore_user_settings", lambda: events.append("restore"))
+    policy = Policy(thermal=True)
+    monitor.step(policy, True)
+    assert events == ["stop", "restore"] and monitor.retry == 0
+    assert cancelled.stdout.closed and cancelled.stdin.closed and monitor.lease.child is None
+    monitor.lease.update(policy, set(), controller)
+    monitor.lease.close()

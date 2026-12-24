@@ -12,6 +12,10 @@ class SessionChanged(Exception):
     """A newer menu session replaced this request during native approval."""
 
 
+class ApprovalCancelled(Exception):
+    """The user cancelled before the native client requested a lease."""
+
+
 class RecoveryPending(OSError):
     """The helper has not confirmed restoration or the final sleep request."""
 
@@ -27,14 +31,23 @@ class Lease:
         self.allowed = 0
         self.generation = None
 
-    def _ready(self, active, timeout):
+    def _ready(self, active, timeout, *, initial=False):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if not active():
                 raise SessionChanged()
             if select.select([self.child.stdout], [], [], 0.25)[0]:
-                if self.child.stdout.readline(7) == b"ready\n":
+                reply = self.child.stdout.readline(7)
+                if reply == b"ready\n":
                     return
+                # Exit 4 is reserved for Cancel before the first XPC request.
+                if initial and not reply and self.child.wait(timeout=2) == 4:
+                    self.child.stdin.close()
+                    self.child.stdout.close()
+                    self.child = None
+                    if not active():
+                        raise SessionChanged()
+                    raise ApprovalCancelled()
                 break
         raise OSError("Power request denied, expired or interrupted")
 
@@ -70,10 +83,12 @@ class Lease:
             )
             self.allowed = permitted
             try:
-                self._ready(current, 60)
+                self._ready(current, 60, initial=True)
             except SessionChanged:
                 # Dismiss an obsolete consent prompt. XPC disconnect also
                 # releases a grant that raced with cancellation.
+                if not self.child:
+                    raise
                 child, self.child = self.child, None
                 child.kill()
                 child.communicate(timeout=5)

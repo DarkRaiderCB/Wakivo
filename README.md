@@ -94,7 +94,7 @@ The **Lid closed** and **Battery & heat** tabs verify the helper while open.
 Choose **Install Helper…** to enable closed-lid wake, automatic Low Power
 Mode and heat protection. These controls stay disabled until verification
 succeeds. You can set the battery percentage for ending a session, lock,
-mute, dim and pause apps without the helper.
+mute and pause apps without the helper.
 When the settings require privileged power changes, use the menu app to
 start, extend or stop sessions. The CLI can only show status.
 
@@ -163,9 +163,8 @@ Use a disposable machine for evaluation.
   verify these conditions, the Mac may stay awake. Updating the Python
   package alone leaves the installed helper unchanged.
 - Locking checks the macOS return code. Use macOS's own lock settings
-  for security. Opening the lid leaves the screen locked. Dimming uses
-  open-lid samples and private APIs. Wakivo limits display changes to
-  macOS 26 and 27 and checks keyboard method signatures before use.
+  for security. Opening the lid leaves the screen locked. macOS manages
+  the display and keyboard backlight when you close and reopen the lid.
 - Muting requires a writable mute control. Reconnect the original output
   if audio restoration is pending. Wakivo tracks each output separately.
 - Enter comma-separated bundle IDs under **Pause bundle IDs**.

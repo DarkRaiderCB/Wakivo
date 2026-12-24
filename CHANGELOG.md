@@ -2,6 +2,7 @@
 
 ## 0.3.3
 
+- Wakivo leaves display and keyboard brightness to macOS when you close and reopen the lid. Older pending brightness changes can still be restored.
 - Clicking **Allow session** now dismisses the macOS approval window and lets the session start. Wakivo reports an early client exit separately from a recovery problem.
 - Choose **Keep awake without a timer** in the menu. In **Session settings → Session length**, set the helper limit from 1 to 12 hours. The default is 4 hours. Sessions without helper features have no approval limit.
 - Wakivo checks the installed helper on launch. Choose **Update Helper…** to review removal and reinstallation, or **Later** to keep a reminder in the menu. Users without a helper see no update prompt.

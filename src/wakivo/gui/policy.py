@@ -18,12 +18,18 @@ class Policy:
     thermal: bool = False
     lock: bool = False
     mute: bool = False
-    dark: bool = False
     freeze: str = ""
     protect: str = ""
 
     # A duration alone must not activate monitoring or request a helper.
     approval_hours: int = field(default=4, compare=False)
+
+    @classmethod
+    def from_saved(cls, values):
+        # Retire the old combined brightness toggle without losing other settings.
+        options = {**values}
+        options.pop("dark", None)
+        return cls(**options)
 
     def __post_init__(self):
         if type(self.approval_hours) is not int or not 1 <= self.approval_hours <= MAX_APPROVAL_HOURS:
@@ -70,7 +76,7 @@ def plan(p, sample, hot):
     ):
         effects.add("eco")
     if sample.away:
-        effects.update(k for k in ("lock", "mute", "dark", "freeze") if getattr(p, k))
+        effects.update(k for k in ("lock", "mute", "freeze") if getattr(p, k))
     return effects, hot, None
 
 
@@ -83,7 +89,7 @@ def save(path, data):
     os.replace(out.name, path)
 
 
-def reconcile(path, desired, read, write, *, samples=None):
+def reconcile(path, desired, read, write):
     """Retry pending restores independently. Never overwrite a saved original."""
     pending = json.loads(path.read_text()) if path.exists() else {}
     if not isinstance(pending, dict) or any(
@@ -120,8 +126,6 @@ def reconcile(path, desired, read, write, *, samples=None):
             continue
         try:
             original = read(key)
-            if samples and key in samples:
-                original = samples[key]
             if original == target:
                 continue
             pausing = key.startswith("app:")

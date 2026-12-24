@@ -237,16 +237,15 @@ def test_lid_cycle_locks_once_and_restores_devices(tmp_path, monkeypatch):
     from wakivo.gui import recovery as r
 
     state = {"screen:1": 0.8, "keys:2": 0.4, "mute:test": False}
-    original = state.copy()
     locks = []
     def setting(key, value=None):
+        assert not key.startswith(("screen:", "keys:"))
         if value is None:
             return state[key]
         state[key] = value
     def targets(effects, p):
         return {"mute:test": True} if "mute" in effects else {}
     readings = iter([False, True, True, False])
-    monkeypatch.setattr(r.mac, "brightness_samples", lambda: {k:state[k] for k in ("screen:1","keys:2")})
     monkeypatch.setattr(r, "ROOT", tmp_path)
     monkeypatch.setattr(r, "JOURNAL", tmp_path / "pending")
     monkeypatch.setattr(r, "install_agent", lambda: None)
@@ -256,13 +255,27 @@ def test_lid_cycle_locks_once_and_restores_devices(tmp_path, monkeypatch):
         SACLockScreenImmediate=lambda: locks.append(True) or 0))
     monkeypatch.setattr(r.mac, "sample", lambda p: Reading(next(readings), 95, 0))
     monitor = r.Monitor(SimpleNamespace(_is_active=lambda: True, _refresh=lambda: None))
-    p = Policy(mute=True, dark=True, lock=True)
+    p = Policy.from_saved({"mute": True, "dark": True, "lock": True})
+    assert "dark" not in vars(p)
+    assert plan(p, Reading(True, 95, 0), False)[0] == {"lock", "mute"}
     monitor.step(p, True)
     state["screen:1"] = 0.2
     monitor.step(p, True)
     monitor.step(p, True)
     assert locks == [True]
-    assert state == {"screen:1": 0, "keys:2": 0, "mute:test": True}
+    assert state == {"screen:1": 0.2, "keys:2": 0.4, "mute:test": True}
     monitor.step(p, True)
-    assert state == original
+    assert state == {"screen:1": 0.2, "keys:2": 0.4, "mute:test": False}
     monitor.restore()
+
+
+@pytest.mark.parametrize("current,expected", [(0, 0.8), (0.3, 0.3)])
+def test_legacy_brightness_recovery_respects_later_adjustments(tmp_path, current, expected):
+    from wakivo.gui.policy import save
+
+    journal = tmp_path / "pending.json"
+    save(journal, {"screen:1": [0.8, 0], "keys:2": [0.4, 0]})
+    levels = {"screen:1": current, "keys:2": current}
+    assert not reconcile(journal, {}, levels.__getitem__, levels.__setitem__)
+    assert levels == {"screen:1": expected, "keys:2": current or 0.4}
+    assert not journal.exists()

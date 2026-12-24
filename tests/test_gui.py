@@ -673,6 +673,7 @@ def test_timer_label_preserves_seconds_and_protected_limit(app):
 def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkeypatch, tmp_path):
     import threading
     import time
+    import platform
     from .gui_helpers import build_confirmation_probe
     from wakivo.gui import panel, power, recovery
     from wakivo.gui.policy import Policy, Reading
@@ -702,20 +703,23 @@ def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkey
     for worker in workers:
         worker.start()
     try:
+        # The hosted Intel desktop can spend 35s creating each NSAlert.
+        # Keep the production approval timeout and exercise real timer expiry.
+        seconds = 58 if platform.machine() == "x86_64" else 6
         menu.presets[900].performClick_(None)
-        assert wait_until(lambda: app.power_ready and "left" in menu.status.stringValue(), timeout=30)
+        assert wait_until(lambda: app.power_ready and "left" in menu.status.stringValue(), timeout=60)
         first = monitor.lease.child
         assert first.poll() is None and app._choice == 900
-        menu.custom.setStringValue_("6s")
+        menu.custom.setStringValue_(f"{seconds}s")
         menu.custom_start.performClick_(None)
         started = app._controller.status().started_at
-        assert wait_until(lambda: first.poll() == 0 and app.power_ready and app._choice == 6)
+        assert wait_until(lambda: first.poll() == 0 and app.power_ready and app._choice == seconds, timeout=seconds)
         second = monitor.lease.child
         assert second is not first and second.poll() is None
-        assert wait_until(lambda: "2s left" in menu.status.stringValue(), timeout=6)
+        assert wait_until(lambda: "2s left" in menu.status.stringValue(), timeout=seconds)
         assert app._controller._backend.held and second.poll() is None
         assert wait_until(lambda: "Idle" in menu.status.stringValue() and second.poll() == 0)
-        assert len(release_times) == 2 and release_times[-1] - started >= 6
+        assert len(release_times) == 2 and release_times[-1] - started >= seconds
         assert not app._controller._backend.held and app._choice is None
         assert not app._warning and not app._error
         assert all(t is threading.main_thread() for t in app._icon.update_threads)

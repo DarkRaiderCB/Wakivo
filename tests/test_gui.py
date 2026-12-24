@@ -703,8 +703,8 @@ def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkey
     for worker in workers:
         worker.start()
     try:
-        # The hosted Intel desktop can spend 35s creating each NSAlert.
-        # Keep the production approval timeout and exercise real timer expiry.
+        # Exercise a longer countdown on the slower hosted Intel desktop.
+        # Keep the production approval timeout and wait for actual expiry.
         seconds = 58 if platform.machine() == "x86_64" else 6
         menu.presets[900].performClick_(None)
         assert wait_until(lambda: app.power_ready and "left" in menu.status.stringValue(), timeout=60)
@@ -716,7 +716,9 @@ def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkey
         assert wait_until(lambda: first.poll() == 0 and app.power_ready and app._choice == seconds, timeout=seconds)
         second = monitor.lease.child
         assert second is not first and second.poll() is None
-        assert wait_until(lambda: "2s left" in menu.status.stringValue(), timeout=seconds)
+        # Substring checks also match 52s, 42s, etc.
+        assert wait_until(lambda: menu.status.stringValue() == "Awake, 2s left", timeout=seconds)
+        assert 0 < app._controller.status().remaining <= 2.5
         assert app._controller._backend.held and second.poll() is None
         assert wait_until(lambda: "Idle" in menu.status.stringValue() and second.poll() == 0)
         assert len(release_times) == 2 and release_times[-1] - started >= seconds

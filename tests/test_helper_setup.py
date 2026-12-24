@@ -129,21 +129,8 @@ def test_confirmation_leaves_screen_during_live_session(tmp_path):
 
         try:
             deadline = time.monotonic() + 60
-            sampled = False
             while not visible():
                 assert child.poll() is None and time.monotonic() < deadline
-                if not sampled and time.monotonic() > deadline - 50:
-                    sampled = True
-                    trace = subprocess.run(["/usr/bin/sample", str(child.pid), "1", "50", "-file", "/dev/stdout"],
-                                           capture_output=True, timeout=8)
-                    for marker in (b"NSAlert", b"NSApplication", b"activateIgnoringOtherApps",
-                                   b"NSImage", b"NSFont", b"NSWindow", b"NSXPCConnection",
-                                   b"dispatch_semaphore_wait", b"NSWorkspace", b"NSButton",
-                                   b"_LS", b"IconServices", b"NSRunningApplication", b"NSView",
-                                   b"CFRunLoopRun", b"runModal", b"NSAppearance", b"CGS",
-                                   b"CoreUI", b"HIToolbox", b"LaunchServices"):
-                        if marker in trace.stdout:
-                            print("probe stack", marker.decode())
                 time.sleep(0.03)
             expect(b"ready\n")
             deadline = time.monotonic() + 1
@@ -160,6 +147,8 @@ def test_confirmation_leaves_screen_during_live_session(tmp_path):
         finally:
             if child.poll() is None:
                 child.kill()
+    cancelled = subprocess.run([probe, "--cancel"], capture_output=True, timeout=60)
+    assert cancelled.returncode == 4 and not cancelled.stdout
 
 
 def test_old_helper_limit_is_detected(monkeypatch):

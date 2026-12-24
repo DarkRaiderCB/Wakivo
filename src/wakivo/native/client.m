@@ -22,27 +22,60 @@ static NSString *approvalDuration(unsigned seconds) {
     return [parts componentsJoinedByString:@" "];
 }
 
-// This standalone client has no app bundle. Supply its icon before NSAlert
-// initialization so AppKit need not ask IconServices to resolve the executable.
-static NSAlert *sessionAlert(void) {
+// NSAlert synchronously resolves an app icon for this bundle-less executable.
+// Use a text-only panel so icon lookup cannot consume the approval deadline.
+@interface SessionPanel : NSPanel
+@property(nonatomic, strong) NSButton *allowButton;
+@property(nonatomic, strong) NSButton *cancelButton;
+- (NSModalResponse)runModal;
+@end
+
+@implementation SessionPanel
+- (void)respond:(id)sender {
+    [NSApp stopModalWithCode:sender == self.allowButton ? NSModalResponseOK : NSModalResponseCancel];
+}
+- (void)cancelOperation:(id)sender {
+    [NSApp stopModalWithCode:NSModalResponseCancel];
+}
+- (NSModalResponse)runModal {
+    return [NSApp runModalForWindow:self];
+}
+@end
+
+static SessionPanel *sessionPanel(NSString *title, NSString *message) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [NSApp activateIgnoringOtherApps:YES];
-    if (@available(macOS 11.0, *)) {
-        NSImage *icon = [NSImage imageWithSystemSymbolName:@"cup.and.saucer"
-                                 accessibilityDescription:@"Wakivo"];
-        if (icon) NSApp.applicationIconImage = icon;
-    }
-    return [NSAlert new];
+    NSTextField *body = [NSTextField wrappingLabelWithString:message];
+    body.font = [NSFont systemFontOfSize:13];
+    CGFloat height = ceil([body.cell cellSizeForBounds:NSMakeRect(0, 0, 424, 1000)].height) + 8;
+    SessionPanel *panel = [[SessionPanel alloc] initWithContentRect:NSMakeRect(0, 0, 472, height + 120)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    panel.title = @"Wakivo";
+    panel.hidesOnDeactivate = NO;
+    NSTextField *heading = [NSTextField labelWithString:title];
+    heading.font = [NSFont boldSystemFontOfSize:16];
+    heading.frame = NSMakeRect(24, height + 76, 424, 24);
+    body.frame = NSMakeRect(24, 66, 424, height);
+    [panel.contentView addSubview:heading];
+    [panel.contentView addSubview:body];
+    panel.cancelButton = [NSButton buttonWithTitle:@"Cancel" target:panel action:@selector(respond:)];
+    panel.allowButton = [NSButton buttonWithTitle:@"Allow session" target:panel action:@selector(respond:)];
+    panel.cancelButton.frame = NSMakeRect(190, 16, 110, 34);
+    panel.allowButton.frame = NSMakeRect(304, 16, 148, 34);
+    panel.cancelButton.keyEquivalent = @"\r";
+    [panel.contentView addSubview:panel.cancelButton];
+    [panel.contentView addSubview:panel.allowButton];
+    [panel setInitialFirstResponder:panel.cancelButton];
+    [panel center];
+    return panel;
 }
 
-static BOOL confirmSession(NSAlert *alert) {
-    // Hide immediately. The main run loop must still commit the window update.
-    NSWindow *window = alert.window;
-    window.animationBehavior = NSWindowAnimationBehaviorNone;
-    NSModalResponse response = [alert runModal];
-    [window orderOut:nil];
-    return response == NSAlertSecondButtonReturn;
+static BOOL confirmSession(SessionPanel *panel) {
+    panel.animationBehavior = NSWindowAnimationBehaviorNone;
+    NSModalResponse response = [panel runModal];
+    [panel orderOut:nil];
+    return response == NSModalResponseOK;
 }
 #endif
 
@@ -123,19 +156,16 @@ int main(int argc, char **argv) {
         if (allowed < 1 || allowed > Both || !seconds || seconds > MaxApprovalSeconds ||
             (mode & ~allowed)) return 2;
 #ifndef WAKIVO_TEST
-        NSAlert *alert = sessionAlert();
-        alert.messageText = @"Allow Wakivo to change system power settings?";
         NSString *scope = allowed == Both ? @"prevent system sleep and change Low Power Mode" :
             allowed == Sleep ? @"prevent system sleep" : @"change Low Power Mode";
-        alert.informativeText = [NSString stringWithFormat:
+        NSString *message = [NSString stringWithFormat:
             @"Wakivo can %@ for up to %@. Approval ends automatically, even without a timer.%@ "
              "Keep your Mac ventilated. If you did not start this session, cancel.",
              scope, approvalDuration(seconds),
              (allowed & Sleep) ? @" When the session ends, including after a crash, Wakivo may "
              "request sleep if the lid is closed and no external display is connected." : @""];
-        [alert addButtonWithTitle:@"Cancel"];
-        [alert addButtonWithTitle:@"Allow session"];
-        if (!confirmSession(alert)) return 4;
+        SessionPanel *panel = sessionPanel(@"Allow Wakivo to change system power settings?", message);
+        if (!confirmSession(panel)) return 4;
 #endif
         runLease(mode, ^int(const char *op, unsigned value) {
             BOOL start = !strcmp(op, "start");

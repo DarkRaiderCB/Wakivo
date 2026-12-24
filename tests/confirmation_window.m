@@ -7,17 +7,16 @@
 int main(int argc, char **argv) {
     @autoreleasepool {
         fprintf(stderr, "probe: main\n");
-        NSAlert *alert = sessionAlert();
-        fprintf(stderr, "probe: alert created\n");
-        alert.messageText = @"Wakivo UI test";
-        alert.informativeText = @"Closes automatically. No settings will change.";
-        [alert addButtonWithTitle:@"Test cancel"];
-        [alert addButtonWithTitle:@"Test allow"];
+        SessionPanel *panel = sessionPanel(@"Wakivo UI test",
+            @"Closes automatically. No settings will change.");
+        panel.allowButton.title = @"Test allow";
+        panel.cancelButton.title = @"Test cancel";
+        BOOL cancel = argc == 2 && !strcmp(argv[1], "--cancel");
         // The Intel runner can take several seconds to present its first
         // window. Start the click delay only after AppKit orders it onscreen.
         __block NSTimeInterval shown = 0;
         NSTimer *timer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
-            if (!alert.window.visible) return;
+            if (!panel.visible) return;
             NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
             if (!shown) {
                 fprintf(stderr, "probe: visible\n");
@@ -25,11 +24,12 @@ int main(int argc, char **argv) {
             }
             if (now - shown < 0.8) return;
             [t invalidate];
-            [alert.buttons[1] performClick:nil];
+            [(cancel ? panel.cancelButton : panel.allowButton) performClick:nil];
         }];
         [[NSRunLoop currentRunLoop] addTimer:timer forMode:NSModalPanelRunLoopMode];
         fprintf(stderr, "probe: presenting\n");
-        if (!confirmSession(alert)) return 4;
+        if (!confirmSession(panel)) return 4;
+        assert(!cancel);
         fprintf(stderr, "probe: dismissed\n");
         // A real mouse dismissal can stop the outer loop after runModal returns.
         // performClick alone does not exercise this path.

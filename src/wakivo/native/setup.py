@@ -13,7 +13,7 @@ from .__main__ import approval, build
 SOURCE = Path(__file__).resolve().parent
 FILES = ("client.m", "helper.m", "recover.m", "common.h", "settings.h", "install.sh", "stage.sh")
 # Review the native sources and both scripts before updating this pin.
-PIN = "13a67dd1b15b8aa02a96ae728d43b7862f7fbbcecbc6a171c0a3121fbec7637a"
+PIN = "59b6ed43b84c05ea617a03dd0407901bc64d5e4a537586bb07d674407ad61c2b"
 BASE = Path("/Library/PrivilegedHelperTools/io.wakivo.power")
 JOB = Path("/Library/LaunchDaemons/io.wakivo.power.plist")
 ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}

@@ -89,3 +89,15 @@ def test_changed_installer_stops_before_admin_prompt(tmp_path, monkeypatch):
     monkeypatch.setattr(setup, "authorize", lambda command: pytest.fail("authorization"))
     with pytest.raises(setup.SetupError, match="changed during"):
         setup.apply("install")
+
+
+@pytest.mark.skipif(setup.sys.platform != "darwin", reason="native macOS confirmation")
+def test_confirmation_hidden_before_session_wait(tmp_path):
+    import subprocess
+    probe = tmp_path / "confirmation"
+    subprocess.run([
+        "/usr/bin/clang", "-Wall", "-Werror", "-fobjc-arc", "-fblocks",
+        "-framework", "AppKit", "-framework", "Security",
+        "tests/confirm_session.m", "-o", probe,
+    ], check=True, timeout=30)
+    subprocess.run([probe], check=True, timeout=5)

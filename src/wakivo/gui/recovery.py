@@ -219,6 +219,8 @@ class Monitor:
                     self.app._controller.stop()
                     if isinstance(error, power.RecoveryPending):
                         self.app.warn("Check your Mac. Sleep or settings restoration is unconfirmed.")
+                    elif isinstance(error, power.ClientStartFailed):
+                        self.app.warn(f"Session did not start. {error}. Check helper setup.")
                     elif str(error) != "Screen lock failed":
                         self.app.warn("Session ended. Check your session settings and helper setup.")
                     self.retry = time.monotonic() + 60

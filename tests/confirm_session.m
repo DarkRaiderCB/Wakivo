@@ -12,7 +12,6 @@
 @end
 
 @implementation DialogProbe
-- (NSWindow *)window { return (NSWindow *)self; }
 - (NSModalResponse)runModal {
     assert(self.animationBehavior == NSWindowAnimationBehaviorNone);
     self.responded = YES;
@@ -26,17 +25,18 @@
 
 int main(void) {
     @autoreleasepool {
+        assert([approvalDuration(MaxApprovalSeconds) isEqualToString:@"12 hours"]);
         assert([approvalDuration(14400) isEqualToString:@"4 hours"]);
         assert([approvalDuration(3661) isEqualToString:@"1 hour 1 minute 1 second"]);
         assert([approvalDuration(120) isEqualToString:@"2 minutes"]);
         assert([approvalDuration(45) isEqualToString:@"45 seconds"]);
-        for (NSNumber *value in @[@(NSAlertFirstButtonReturn), @(NSAlertSecondButtonReturn),
+        for (NSNumber *value in @[@(NSModalResponseCancel), @(NSModalResponseOK),
                                   @(NSModalResponseAbort)]) {
             DialogProbe *probe = [DialogProbe new];
             probe.result = value.integerValue;
-            BOOL allowed = confirmSession((NSAlert *)probe);
+            BOOL allowed = confirmSession((SessionPanel *)probe);
             assert(probe.hidden);
-            assert(allowed == (probe.result == NSAlertSecondButtonReturn));
+            assert(allowed == (probe.result == NSModalResponseOK));
         }
     }
     return 0;

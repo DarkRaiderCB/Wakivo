@@ -89,10 +89,16 @@ class IndefiniteTrigger:
 
     description = "until interrupted (Ctrl-C)"
 
-    def __init__(self) -> None:
+    def __init__(self, *, timeout: float | None = None) -> None:
+        self._timeout = timeout
         self._stop = threading.Event()
 
     def wait(self) -> int:
+        # Protected no-timer sessions keep the stopwatch but end before
+        # the native approval expires. Ordinary sessions have no deadline.
+        if self._timeout is not None:
+            self._stop.wait(self._timeout)
+            return 0
         # Waiting in slices keeps Ctrl-C responsive on Windows, where an
         # untimed wait swallows the interrupt.
         while not self._stop.wait(0.5):

@@ -13,7 +13,7 @@ from .__main__ import approval, build
 SOURCE = Path(__file__).resolve().parent
 FILES = ("client.m", "helper.m", "recover.m", "common.h", "settings.h", "install.sh", "stage.sh")
 # Review the native sources and both scripts before updating this pin.
-PIN = "59b6ed43b84c05ea617a03dd0407901bc64d5e4a537586bb07d674407ad61c2b"
+PIN = "8ba3963a97b2bbe0c2646f6c7aaf77f89cd2062e1122c08d067590ffd06fc1a6"
 BASE = Path("/Library/PrivilegedHelperTools/io.wakivo.power")
 JOB = Path("/Library/LaunchDaemons/io.wakivo.power.plist")
 ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
@@ -53,7 +53,15 @@ def trusted(path, directory=False):
     return info.st_uid == 0 and kind(info.st_mode) and not info.st_mode & 0o022
 
 
-def status():
+UPGRADE = "Reinstall the helper to allow more than 4 hours."
+
+
+# Bump with HelperRevision in client.m when installed components change.
+HELPER_REVISION = 3
+OUTDATED = "Helper update available"
+
+
+def status(*, required_hours=4, check_update=False):
     try:
         if not os.path.lexists(BASE) and not os.path.lexists(JOB):
             return ABSENT
@@ -65,6 +73,20 @@ def status():
             return PENDING
         probe = subprocess.run([BASE / "client", "status"], timeout=6, env=ENV,
                                capture_output=True)
+        # Older clients report only the exit status and support four hours.
+        if probe.returncode in (0, 24) and (check_update or required_hours > 4):
+            fields = probe.stdout.split()
+            if not fields:
+                limit, revision = 14400, 0
+            elif len(fields) in (1, 2) and all(x.isdigit() and len(x) <= 9 for x in fields):
+                limit = int(fields[0])
+                revision = int(fields[1]) if len(fields) == 2 else 0
+            else:
+                return UNKNOWN
+            if check_update and probe.returncode == 0 and revision < HELPER_REVISION:
+                return OUTDATED
+            if required_hours * 3600 > limit:
+                return UPGRADE
         return {0: READY, 23: PENDING, 24: BUSY}.get(probe.returncode, UNKNOWN)
     except (OSError, subprocess.SubprocessError):
         return UNKNOWN

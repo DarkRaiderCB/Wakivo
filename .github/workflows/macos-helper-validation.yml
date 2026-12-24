@@ -2,7 +2,7 @@ name: macOS helper validation
 on:
   workflow_dispatch:
   push:
-    branches: [codex/macos-helper-validation, codex/gui-helper-setup, codex/session-dialog-032]
+    branches: [codex/macos-helper-validation, codex/gui-helper-setup, codex/session-dialog-032, codex/session-helper-033]
 permissions:
   contents: read
 jobs:
@@ -20,6 +20,11 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: false
+      # Exercise the GUI on a fresh desktop before the power and crash tests.
+      - name: Run Wakivo regression suite
+        run: |
+          uv sync --all-extras --python 3.13
+          uv run --no-sync pytest -ra --durations=8
       - name: Validate PyPI tools, upgrade, launcher and uninstall
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
@@ -32,7 +37,3 @@ jobs:
         env:
           RUNNER_ENVIRONMENT: ${{ runner.environment }}
         run: uv run --no-project --python 3.13 scripts/macos-trust/runner.py
-      - name: Run Wakivo regression suite
-        run: |
-          uv sync --all-extras --python 3.13
-          uv run --no-sync pytest -ra

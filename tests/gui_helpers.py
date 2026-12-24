@@ -52,3 +52,18 @@ class CountingIcon:
 
     def stop(self) -> None:
         pass
+
+
+def build_confirmation_probe(tmp_path):
+    import subprocess
+
+    probe = tmp_path / "window"
+    subprocess.run([
+        "/usr/bin/clang", "-O2", "-Wall", "-Werror", "-fobjc-arc", "-fblocks",
+        "-framework", "AppKit", "-framework", "Security",
+        "tests/confirmation_window.m", "-o", probe,
+    ], check=True, timeout=30)
+    # Match the installed client's ad-hoc signature on both Mac architectures.
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--options", "runtime",
+                    "--identifier", "io.wakivo.confirmation-test", probe], check=True, timeout=15)
+    return probe

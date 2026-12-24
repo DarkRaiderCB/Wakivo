@@ -15,7 +15,7 @@ class WakivoPanel(A.NSObject):
         self.popover = A.NSPopover.alloc().init()
         self.popover.setBehavior_(A.NSPopoverBehaviorTransient)
         controller = A.NSViewController.alloc().init()
-        width, height = 428, 473
+        width, height = 428, 492
         view = A.NSView.alloc().initWithFrame_(((0, 0), (width, height)))
         controller.setView_(view)
         self.popover.setContentViewController_(controller)
@@ -51,10 +51,10 @@ class WakivoPanel(A.NSObject):
         self.custom.setAccessibilityLabel_("Custom duration")
         self.custom.setTarget_(self)
         self.custom.setAction_(b"startCustom:")
-        self.custom_start = button("Start custom", self.start_custom, 121, 282, 132)
-        self.indefinite = button("Keep awake until I stop", app._hold_open_ended,
-                                 158, w=260, check=True)
-        self.end = button("End session", app._stop, 158, 282, 132)
+        self.custom_start = button("Start timer", self.start_custom, 121, 282, 132)
+        self.indefinite = button(app._open_label(), app._hold_open_ended,
+                                 158, w=280, check=True)
+        self.end = button("End session", app._stop, 158, 296, 118)
         divider(195)
         self.display = button("Also keep the display on", app._toggle_display, 200, check=True)
         self.glass = button("", app._show_saver, 233, close=True)
@@ -62,10 +62,12 @@ class WakivoPanel(A.NSObject):
         divider(305)
         button("Session settings…", app._settings, 314, close=True)
         button(SETUP_LABEL, app._helper, 348, close=True)
-        button("Check for updates…", app._updates, 382, w=268, close=True)
+        button("Check for app updates…", app._updates, 382, w=268, close=True)
         button("Quit Wakivo", app._quit, 382, 282, 132, close=True)
         self.note = place(A.NSTextField.wrappingLabelWithString_(""), 419, h=46)
         self.note.setFont_(A.NSFont.systemFontOfSize_(12))
+        self.update = button("Helper out of date · Update helper…", app._offer_helper_update,
+                             452, close=True)
         self.refresh()
         return self
 
@@ -77,6 +79,7 @@ class WakivoPanel(A.NSObject):
         try:
             seconds = duration(str(self.custom.stringValue()))
         except ValueError:
+            self.note.setHidden_(False)
             self.note.setTextColor_(A.NSColor.systemOrangeColor())
             self.note.setStringValue_("Enter a duration such as 45m or 1h 30m.")
             self.custom.selectText_(None)
@@ -100,6 +103,14 @@ class WakivoPanel(A.NSObject):
         self.glass.setTitle_(app._glass_label() if app._can_show_saver() else "Show full-screen timer")
         tip = ("Click outside to close this menu." if app._can_show_saver()
                else "To see the full-screen timer, start a session and keep the display on.")
+        outdated = app._helper_outdated
+        self.update.setHidden_(not outdated)
+        self.update.setEnabled_(not active)
+        self.update.setTitle_("Helper out of date · End session to update" if active
+                              else "Helper out of date · Update helper…")
+        self.note.setHidden_(outdated and not app._warning)
+        self.note.setFrame_(((14, 40 if outdated else 22), (400, 36 if outdated else 46)))
+        self.note.setToolTip_(app._warning)
         self.note.setStringValue_(app._warning or tip)
         self.note.setTextColor_(A.NSColor.systemOrangeColor() if app._warning
                                 else A.NSColor.secondaryLabelColor())
@@ -109,6 +120,7 @@ class WakivoPanel(A.NSObject):
             self.popover.performClose_(sender)
         else:
             self.refresh()
+            self.app._refresh_helper_notice()
             A.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
             self.popover.showRelativeToRect_ofView_preferredEdge_(
                 sender.bounds(), sender, A.NSRectEdgeMinY)

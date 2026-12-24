@@ -5,12 +5,12 @@ from time import monotonic
 import objc
 from Foundation import NSObject, NSTimer, NSRunLoop, NSRunLoopCommonModes
 from AppKit import (NSTabView, NSTabViewItem, NSAlert, NSAlertFirstButtonReturn, NSApplication, NSButton,
-                    NSTextField, NSView)
+                    NSTextField, NSView, NSPopUpButton, NSFont)
 
 from ..native import setup
 from .control import duration, readable
 from .helper import SETUP_LABEL
-from .policy import Policy
+from .policy import MAX_APPROVAL_HOURS, Policy
 
 
 def form(fields, controls, hint="", height=None):
@@ -18,6 +18,8 @@ def form(fields, controls, hint="", height=None):
     view = NSView.alloc().initWithFrame_(((0, 0), (430, height)))
     for index, (key, (label, value)) in enumerate(fields.items()):
         y = height - (index+1)*36
+        if "approval_hours" in fields:
+            y = {"default": 270, "approval_hours": 196}[key]
         if isinstance(value, bool):
             field = NSButton.checkboxWithTitle_target_action_(label, None, None)
             field.setState_(int(value))
@@ -27,13 +29,28 @@ def form(fields, controls, hint="", height=None):
             caption.setFrame_(((8, y), (175, 23)))
             view.addSubview_(caption)
             frame = ((184, y), (235, 25))
-            field = NSTextField.alloc().initWithFrame_(frame)
-            field.setStringValue_(str(value))
+            if key == "approval_hours":
+                field = NSPopUpButton.alloc().initWithFrame_pullsDown_(frame, False)
+                field.addItemsWithTitles_(["1 hour"] + [f"{n} hours" for n in range(2, MAX_APPROVAL_HOURS + 1)])
+                field.selectItemAtIndex_(value - 1)
+            else:
+                field = NSTextField.alloc().initWithFrame_(frame)
+                field.setStringValue_(str(value))
             if key in ("eco_at", "stop_at"):
                 field.setPlaceholderString_("40% in closed-lid mode" if key == "eco_at"
                                             else "10% in closed-lid mode")
         controls[key] = field
         view.addSubview_(field)
+    if "approval_hours" in fields:
+        for title, top in (("Timed sessions", 304), ("Keep awake without a timer", 230)):
+            heading = NSTextField.labelWithString_(title)
+            heading.setFont_(NSFont.boldSystemFontOfSize_(13))
+            heading.setFrame_(((8, top), (410, 20)))
+            view.addSubview_(heading)
+        detail = NSTextField.wrappingLabelWithString_(
+            "Without helper features, there’s no time limit. Choose End session to let your Mac sleep again.")
+        detail.setFrame_(((8, 148), (412, 40)))
+        view.addSubview_(detail)
     if hint:
         note = NSTextField.wrappingLabelWithString_(hint)
         note.setFrame_(((8, 4), (420, 66)))
@@ -53,6 +70,7 @@ class WakivoHelperAction(NSObject):
         enabled = state == setup.READY
         for key in PROTECTED:
             self.controls[key].setEnabled_(enabled)
+        self.controls["approval_hours"].setEnabled_(enabled)
         if state == setup.ABSENT:
             for key in PROTECTED:
                 field = self.controls[key]
@@ -109,9 +127,9 @@ def settings_tabs(fields, controls, manager=None):
         manager.rows = []
         manager.controls = controls
     groups = [
-        ("◷  Timer", ("default",),
-         "Enter a time like 45m or 1h 30m. Click the full-screen timer or press Esc to close it. "
-         "Closing the timer leaves the session running."),
+        ("Session length", ("default", "approval_hours"),
+         "Closed-lid wake and Low Power Mode need approval. Choose how long they can run before "
+         "the session ends. A shorter timer still ends first."),
         ("▱  Lid closed", ("closed", "eco_lid", "lock", "dark", "mute"),
          "Start with the lid open. Keep your Mac ventilated. With an external display, "
          "only the stay-awake option applies here."),
@@ -126,7 +144,7 @@ def settings_tabs(fields, controls, manager=None):
         tab = NSTabViewItem.alloc().initWithIdentifier_(keys[0])
         tab.setLabel_(title)
         view = form({k: fields[k] for k in keys}, controls, hint, 330)
-        if keys[0] in ("closed", "eco_at") and manager is not None:
+        if keys[0] in ("default", "closed", "eco_at") and manager is not None:
             button = NSButton.buttonWithTitle_target_action_(SETUP_LABEL, manager, b"manage:")
             button.setFrame_(((6, 74), (320, 32)))
             view.addSubview_(button)
@@ -165,9 +183,13 @@ def dialog(title, message, fields=None, manage=None):
     result = manager.present(alert) if manager is not None else alert.runModal()
     if result != NSAlertFirstButtonReturn:
         return None
-    values = {k: bool(v.state()) if isinstance(v, NSButton) else str(v.stringValue())
+    values = {k: v.indexOfSelectedItem() + 1 if k == "approval_hours" else
+              bool(v.state()) if isinstance(v, NSButton) else str(v.stringValue())
               for k, v in controls.items()}
     if manager is not None:
+        hours = values["approval_hours"]
+        if hours != fields["approval_hours"][1] and setup.status(required_hours=hours) != setup.READY:
+            raise ValueError(setup.UPGRADE if hours > 4 else "Check helper setup and try again.")
         changed = any(values[k] != fields[k][1] for k in PROTECTED)
         if changed and any(values[k] for k in PROTECTED) and setup.status() != setup.READY:
             raise ValueError("The helper is no longer available. Check setup and try again.")
@@ -183,7 +205,8 @@ def custom():
 
 def preferences(seconds, p, manage=None):
     fields = {
-        "default": ("Default duration", readable(seconds)),
+        "default": ("Default timer", readable(seconds)),
+        "approval_hours": ("Max time with helper", p.approval_hours),
         "closed": ("Keep my Mac awake with the lid closed", p.closed),
         "eco_lid": ("Turn on Low Power Mode when I close the lid", p.eco_lid),
         "eco_at": ("Low Power Mode below", str(p.eco_at or "")),

@@ -5,7 +5,6 @@ import subprocess
 import time
 
 CLIENT = "/Library/PrivilegedHelperTools/io.wakivo.power/client"
-MAX_SECONDS = 4 * 3600
 
 
 class SessionChanged(Exception):
@@ -14,6 +13,10 @@ class SessionChanged(Exception):
 
 class ApprovalCancelled(Exception):
     """The user cancelled before the native client requested a lease."""
+
+
+class ClientStartFailed(OSError):
+    """The native client exited before acknowledging the session."""
 
 
 class RecoveryPending(OSError):
@@ -41,13 +44,18 @@ class Lease:
                 if reply == b"ready\n":
                     return
                 # Exit 4 is reserved for Cancel before the first XPC request.
-                if initial and not reply and self.child.wait(timeout=2) == 4:
+                if initial and not reply:
+                    result = self.child.wait(timeout=2)
                     self.child.stdin.close()
                     self.child.stdout.close()
                     self.child = None
                     if not active():
                         raise SessionChanged()
-                    raise ApprovalCancelled()
+                    if result == 4:
+                        raise ApprovalCancelled()
+                    if result == 23:
+                        raise RecoveryPending("Helper could not confirm restoration")
+                    raise ClientStartFailed(f"Power request denied or interrupted (exit {result})")
                 break
         raise OSError("Power request denied, expired or interrupted")
 
@@ -73,8 +81,8 @@ class Lease:
             return latest.active
 
         if not self.child:
-            duration = MAX_SECONDS if status.remaining is None else math.ceil(status.remaining)
-            duration = max(1, min(duration, MAX_SECONDS))
+            limit = policy.approval_hours * 3600
+            duration = limit if status.remaining is None else max(1, min(math.ceil(status.remaining), limit))
             self.generation = status.generation
             self.child = subprocess.Popen(
                 [CLIENT, "lease", str(permitted), str(duration), str(mode)],

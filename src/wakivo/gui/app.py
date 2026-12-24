@@ -51,6 +51,9 @@ class TrayApp:
         self._glass = None
         self._panel = None
         self._managing = False
+        self._check_helper_update = False
+        self._helper_outdated = False
+        self._helper_probe = threading.Lock()
         self.policy = Policy()
         self._controller = HoldController(backend=backend, on_change=self._changed)
         self._keep_display = False
@@ -112,7 +115,7 @@ class TrayApp:
             settings = [
                 item("⚙  Session settings…", self._settings),
                 item(SETUP_LABEL, self._helper),
-                item("Check for updates…", self._updates),
+                item("Check for app updates…", self._updates),
             ]
         return menu(
             item(lambda _: self._status_text(), None, enabled=False),
@@ -122,7 +125,7 @@ class TrayApp:
                  visible=lambda _: bool(self._warning)),
             item("Choose a timer", durations),
             item(
-                "Keep awake until I stop",
+                lambda _: self._open_label(),
                 self._hold_open_ended,
                 checked=lambda _: self._choice == OPEN_ENDED,
                 radio=True,
@@ -150,7 +153,9 @@ class TrayApp:
         return f"Keep awake for {duration}"
 
     def _open_label(self):
-        return "No timer (4h approval limit)" if scope(self.policy) else "Keep awake until I stop"
+        if scope(self.policy):
+            return f"Keep awake without a timer · {self.policy.approval_hours}h max"
+        return "Keep awake without a timer"
 
     def _glass_label(self):
         status = self._controller.status()
@@ -173,7 +178,7 @@ class TrayApp:
         if status.remaining is not None:
             return f"Awake, {_humanize(status.remaining)} left"
         if scope(self.policy):
-            return "Awake · No timer · Approval lasts up to 4h"
+            return f"Awake without a timer · Up to {self.policy.approval_hours}h"
         return "Awake until you end the session"
 
     def _is_active(self) -> bool:
@@ -260,6 +265,8 @@ class TrayApp:
             helper.manage(self._is_active)
         finally:
             self._managing = False
+            if self._panel is not None:
+                self._refresh_helper_notice()
 
     def _settings(self, icon=None, item=None):
         from . import dialogs, recovery
@@ -293,12 +300,28 @@ class TrayApp:
         if self._managing:
             self._error = "Wait for setup to finish before starting a session."
             return
-        if sys.platform == "darwin" and scope(self.policy) and not self._is_active():
+        if sys.platform == "darwin" and scope(self.policy):
             from ..native import setup
-            if setup.status() != setup.READY:
+            hours = self.policy.approval_hours
+            active = self._is_active()
+            if hours > 4:
+                state = setup.status(required_hours=hours)
+            else:
+                state = setup.READY if active else setup.status()
+            if state == setup.UPGRADE:
+                self._error = setup.UPGRADE
+                self._refresh()
+                return
+            if state != setup.READY and not (active and state == setup.BUSY):
                 self._error = "Session not started. Check Closed-Lid & Battery Saver Setup."
                 self._refresh()
                 return
+            limit = hours * 3600
+            if isinstance(trigger, IndefiniteTrigger):
+                trigger = IndefiniteTrigger(timeout=limit)
+            elif trigger.seconds > limit:
+                trigger = TimerTrigger(limit)
+                choice = limit
         # Cleared first: starting the hold notifies, and that refresh would
         # otherwise redraw the menu still showing the previous error.
         self._error = None
@@ -384,7 +407,8 @@ class TrayApp:
         ink = _ink()
         # Everything the menu renders, so a checkbox change is not missed just
         # because the status line happens to read the same.
-        shown = (active, self._status_text(), self._keep_display, self._choice, self._warning)
+        shown = (active, self._status_text(), self._keep_display, self._choice, self._warning,
+                 self._helper_outdated)
 
         try:
             if (active, ink) != self._shown_icon:
@@ -403,8 +427,57 @@ class TrayApp:
             self._shown_icon = None
             self._shown = None
 
+    def _refresh_helper_notice(self):
+        # Menu opens only refresh the footer. Only startup can request a prompt.
+        threading.Thread(target=self._check_installed_helper, args=(False,),
+                         name="wakivo-helper-check", daemon=True).start()
+
+    def _check_installed_helper(self, prompt=True):
+        from ..native import setup
+        if self._is_active() or self._managing or self._stopping.is_set():
+            return
+        if not self._helper_probe.acquire(blocking=False):
+            return
+        try:
+            state = setup.status(check_update=True)
+        finally:
+            self._helper_probe.release()
+        if state in (setup.BUSY, setup.PENDING, setup.UNKNOWN):
+            return  # Keep the last verified result until the helper is idle.
+        if prompt:
+            self._check_helper_update = False
+        self._apply_helper_notice(state == setup.OUTDATED, prompt)
+
+    def _apply_helper_notice(self, outdated, prompt):
+        if _defer_to_main_thread(self._apply_helper_notice, outdated, prompt):
+            return
+        if self._stopping.is_set():
+            return
+        self._helper_outdated = outdated
+        self._refresh()
+        if outdated and prompt:
+            self._offer_helper_update()
+
+    def _offer_helper_update(self):
+        from AppKit import NSApplication
+        from . import helper
+        if self._stopping.is_set():
+            return
+        if self._is_active() or self._managing or NSApplication.sharedApplication().modalWindow():
+            self._check_helper_update = True
+            return
+        self._managing = True
+        try:
+            helper.offer_update(self._is_active)
+        finally:
+            self._managing = False
+            if self._panel is not None:
+                self._refresh_helper_notice()
+
     def _tick(self) -> None:
         while not self._stopping.wait(REFRESH_SECONDS):
+            if self._check_helper_update:
+                self._check_installed_helper()
             if self._controller.status().remaining is not None:
                 self._refresh()
 
@@ -436,6 +509,9 @@ class TrayApp:
         if sys.platform == "darwin" and hasattr(icon, "_status_item"):
             from .panel import attach
             self._panel = attach(self, icon)
+            self._check_helper_update = True
+            threading.Thread(target=self._check_installed_helper, name="wakivo-helper-check",
+                             daemon=True).start()
         icon.visible = True
         # The NSImage does not exist until the icon is on screen, so this is
         # the first moment the template flag can be set.

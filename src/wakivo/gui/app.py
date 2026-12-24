@@ -141,13 +141,16 @@ class TrayApp:
         )
 
     def _timer_label(self):
-        duration = _humanize(self.default)
+        duration = control.readable(self.default)
         status = self._controller.status()
         if status.active:
             if status.remaining is None:
                 return f"Switch to a {duration} timer"
             return f"Restart timer for {duration}"
         return f"Keep awake for {duration}"
+
+    def _open_label(self):
+        return "No timer (4h approval limit)" if scope(self.policy) else "Keep awake until I stop"
 
     def _glass_label(self):
         status = self._controller.status()
@@ -169,6 +172,8 @@ class TrayApp:
             return "Keep the lid open while Wakivo checks sleep settings…"
         if status.remaining is not None:
             return f"Awake, {_humanize(status.remaining)} left"
+        if scope(self.policy):
+            return "Awake · No timer · Approval lasts up to 4h"
         return "Awake until you end the session"
 
     def _is_active(self) -> bool:

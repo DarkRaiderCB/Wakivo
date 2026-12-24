@@ -14,6 +14,13 @@ from ..triggers import parse_duration
 from .instance import lock_path
 
 
+def readable(seconds):
+    hours, remainder = divmod(int(seconds), 3600)
+    minutes, secs = divmod(remainder, 60)
+    return " ".join(f"{n}{unit}" for n, unit in
+                    ((hours, "h"), (minutes, "m"), (secs, "s")) if n)
+
+
 def duration(text):
     seconds = parse_duration(re.sub(r"(?<=[dhms])\s+", "", text.strip().lower()))
     if not 1 <= seconds <= threading.TIMEOUT_MAX or not seconds.is_integer():

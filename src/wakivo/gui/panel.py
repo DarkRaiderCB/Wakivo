@@ -15,18 +15,18 @@ class WakivoPanel(A.NSObject):
         self.popover = A.NSPopover.alloc().init()
         self.popover.setBehavior_(A.NSPopoverBehaviorTransient)
         controller = A.NSViewController.alloc().init()
-        width, height = 338, 473
+        width, height = 428, 473
         view = A.NSView.alloc().initWithFrame_(((0, 0), (width, height)))
         controller.setView_(view)
         self.popover.setContentViewController_(controller)
         self.popover.setContentSize_((width, height))
 
-        def place(control, top, left=14, w=310, h=30):
+        def place(control, top, left=14, w=400, h=30):
             control.setFrame_(((left, height - top - h), (w, h)))
             view.addSubview_(control)
             return control
 
-        def button(title, action, top, left=14, w=310, *, close=False, check=False):
+        def button(title, action, top, left=14, w=400, *, close=False, check=False):
             factory = (A.NSButton.checkboxWithTitle_target_action_ if check
                        else A.NSButton.buttonWithTitle_target_action_)
             control = factory(title, self, b"choose:")
@@ -45,16 +45,16 @@ class WakivoPanel(A.NSObject):
         self.presets = {}
         for i, (_, seconds) in enumerate(DURATIONS):
             self.presets[seconds] = button(_humanize(seconds), app._hold_for(seconds),
-                                          87, 14 + i * 62, 62)
-        self.custom = place(A.NSTextField.alloc().init(), 124, 18, 170, 24)
+                                          87, 14 + i * 80, 80)
+        self.custom = place(A.NSTextField.alloc().init(), 124, 18, 260, 24)
         self.custom.setPlaceholderString_("Custom, e.g. 1h 30m")
         self.custom.setAccessibilityLabel_("Custom duration")
         self.custom.setTarget_(self)
         self.custom.setAction_(b"startCustom:")
-        self.custom_start = button("Start custom", self.start_custom, 121, 192, 132)
+        self.custom_start = button("Start custom", self.start_custom, 121, 282, 132)
         self.indefinite = button("Keep awake until I stop", app._hold_open_ended,
-                                 158, w=210, check=True)
-        self.end = button("End session", app._stop, 158, 222, 102)
+                                 158, w=260, check=True)
+        self.end = button("End session", app._stop, 158, 282, 132)
         divider(195)
         self.display = button("Also keep the display on", app._toggle_display, 200, check=True)
         self.glass = button("", app._show_saver, 233, close=True)
@@ -62,8 +62,8 @@ class WakivoPanel(A.NSObject):
         divider(305)
         button("Session settings…", app._settings, 314, close=True)
         button(SETUP_LABEL, app._helper, 348, close=True)
-        button("Check for updates…", app._updates, 382, w=198, close=True)
-        button("Quit Wakivo", app._quit, 382, 212, 112, close=True)
+        button("Check for updates…", app._updates, 382, w=268, close=True)
+        button("Quit Wakivo", app._quit, 382, 282, 132, close=True)
         self.note = place(A.NSTextField.wrappingLabelWithString_(""), 419, h=46)
         self.note.setFont_(A.NSFont.systemFontOfSize_(12))
         self.refresh()
@@ -92,6 +92,7 @@ class WakivoPanel(A.NSObject):
         self.end.setEnabled_(active)
         self.lock.setEnabled_(active)
         self.display.setState_(int(app._keep_display))
+        self.indefinite.setTitle_(app._open_label())
         self.indefinite.setState_(int(app._choice == OPEN_ENDED))
         for seconds, button in self.presets.items():
             button.setTitle_(("✓ " if app._choice == seconds else "") + _humanize(seconds))

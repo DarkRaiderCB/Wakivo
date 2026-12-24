@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2
+
+- The menu gives selected timer buttons and End session enough room for their labels.
+- The macOS approval window closes immediately after Allow or Cancel. Cancelling lets you try again immediately.
+- Approval prompts show durations in hours, minutes and seconds. The menu explains the four-hour approval limit for protected sessions without a timer.
+- The default timer button now shows the full duration, including extra seconds.
+- To update the approval window, end your session and wait for recovery. After upgrading Wakivo, open **Closed-Lid & Battery Saver Setup**, uninstall the helper and install it again.
+
 ## 0.3.1
 
 - The macOS menu stays open while you set a timer, change the duration, toggle the display or end a session. You can enter a custom duration directly in the panel.

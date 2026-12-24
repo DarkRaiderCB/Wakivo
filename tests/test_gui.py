@@ -605,6 +605,10 @@ def test_panel_allows_multiple_actions_without_closing(app):
     assert app._is_active() and not menu.glass.isEnabled()
     menu.display.performClick_(None)
     assert app._controller.status().display and menu.glass.isEnabled()
+    for seconds, button in menu.presets.items():
+        app._hold_for(seconds)()
+        assert button.fittingSize().width <= button.frame().size.width
+    assert menu.end.fittingSize().width <= menu.end.frame().size.width
     menu.presets[900].performClick_(None)
     assert app._choice == 900 and "✓" in menu.presets[900].title()
     menu.custom.setStringValue_("bad")

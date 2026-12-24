@@ -2,6 +2,7 @@
 
 ## 0.3.2
 
+- The menu gives selected timer buttons and End session enough room for their labels.
 - The macOS approval window closes immediately after Allow or Cancel. Cancelling lets you try again immediately.
 - Approval prompts show durations in hours, minutes and seconds. The menu explains the four-hour approval limit for protected sessions without a timer.
 - The default timer button now shows the full duration, including extra seconds.

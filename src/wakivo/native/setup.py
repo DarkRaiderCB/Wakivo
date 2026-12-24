@@ -13,7 +13,7 @@ from .__main__ import approval, build
 SOURCE = Path(__file__).resolve().parent
 FILES = ("client.m", "helper.m", "recover.m", "common.h", "settings.h", "install.sh", "stage.sh")
 # Review the native sources and both scripts before updating this pin.
-PIN = "ea4a39875bb233618bd50ff55cc2eedd9a9a2c92586923a5ae337fc6a6febd23"
+PIN = "133f8dd280fd47a3c725eab3e6c6e39c6ad09b4256d199a6bab3d338075ba44c"
 BASE = Path("/Library/PrivilegedHelperTools/io.wakivo.power")
 JOB = Path("/Library/LaunchDaemons/io.wakivo.power.plist")
 ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin"}
@@ -57,7 +57,7 @@ UPGRADE = "Reinstall the helper to allow more than 4 hours."
 
 
 # Bump with HelperRevision in client.m when installed components change.
-HELPER_REVISION = 2
+HELPER_REVISION = 3
 OUTDATED = "Helper update available"
 
 

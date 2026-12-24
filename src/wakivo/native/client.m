@@ -2,7 +2,7 @@
 #import <AppKit/AppKit.h>
 
 // Keep in sync with HELPER_REVISION in setup.py.
-enum { HelperRevision = 2 };
+enum { HelperRevision = 3 };
 
 #ifdef DIFFERENT_BUILD
 static void dropped(int signo) { _exit(14); }
@@ -20,6 +20,20 @@ static NSString *approvalDuration(unsigned seconds) {
         }
     }
     return [parts componentsJoinedByString:@" "];
+}
+
+// This standalone client has no app bundle. Supply its icon before NSAlert
+// initialization so AppKit need not ask IconServices to resolve the executable.
+static NSAlert *sessionAlert(void) {
+    [NSApplication sharedApplication];
+    [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+    [NSApp activateIgnoringOtherApps:YES];
+    if (@available(macOS 11.0, *)) {
+        NSImage *icon = [NSImage imageWithSystemSymbolName:@"cup.and.saucer"
+                                 accessibilityDescription:@"Wakivo"];
+        if (icon) NSApp.applicationIconImage = icon;
+    }
+    return [NSAlert new];
 }
 
 static BOOL confirmSession(NSAlert *alert) {
@@ -109,10 +123,7 @@ int main(int argc, char **argv) {
         if (allowed < 1 || allowed > Both || !seconds || seconds > MaxApprovalSeconds ||
             (mode & ~allowed)) return 2;
 #ifndef WAKIVO_TEST
-        [NSApplication sharedApplication];
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        [NSApp activateIgnoringOtherApps:YES];
-        NSAlert *alert = [NSAlert new];
+        NSAlert *alert = sessionAlert();
         alert.messageText = @"Allow Wakivo to change system power settings?";
         NSString *scope = allowed == Both ? @"prevent system sleep and change Low Power Mode" :
             allowed == Sleep ? @"prevent system sleep" : @"change Low Power Mode";

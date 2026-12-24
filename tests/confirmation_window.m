@@ -7,12 +7,7 @@
 int main(int argc, char **argv) {
     @autoreleasepool {
         fprintf(stderr, "probe: main\n");
-        [NSApplication sharedApplication];
-        fprintf(stderr, "probe: screens=%lu\n", (unsigned long)NSScreen.screens.count);
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-        [NSApp activateIgnoringOtherApps:YES];
-        fprintf(stderr, "probe: activated\n");
-        NSAlert *alert = [NSAlert new];
+        NSAlert *alert = sessionAlert();
         fprintf(stderr, "probe: alert created\n");
         alert.messageText = @"Wakivo UI test";
         alert.informativeText = @"Closes automatically. No settings will change.";

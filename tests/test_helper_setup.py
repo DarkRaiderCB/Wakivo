@@ -175,8 +175,8 @@ def test_old_helper_limit_is_detected(monkeypatch):
 
 @pytest.mark.parametrize("code,output,expected", [
     (0, b"", setup.OUTDATED), (0, b"43200\n", setup.OUTDATED),
-    (0, b"43200 1\n", setup.OUTDATED), (0, b"43200 2\n", setup.READY),
-    (0, b"43200 3\n", setup.READY),
+    (0, b"43200 1\n", setup.OUTDATED), (0, b"43200 2\n", setup.OUTDATED),
+    (0, b"43200 3\n", setup.READY), (0, b"43200 4\n", setup.READY),
     (0, b"unexpected", setup.UNKNOWN), (24, b"", setup.BUSY),
     (23, b"", setup.PENDING), (20, b"", setup.UNKNOWN),
 ])

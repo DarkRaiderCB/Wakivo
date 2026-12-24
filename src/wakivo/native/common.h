@@ -14,7 +14,7 @@
 #define SERVER BASE "/helper"
 #define JOURNAL BASE "/pending.json"
 #define FAKE BASE "/simulated.json"
-enum { Sleep = 1, Eco = 2, Both = 3 };
+enum { Sleep = 1, Eco = 2, Both = 3, MaxApprovalSeconds = 12 * 3600 };
 
 // Trust only the locally approved executable in the root-controlled directory.
 static inline int requireBuild(xpc_connection_t peer, NSString *path) {

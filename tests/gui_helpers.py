@@ -52,3 +52,15 @@ class CountingIcon:
 
     def stop(self) -> None:
         pass
+
+
+def build_confirmation_probe(tmp_path):
+    import subprocess
+
+    probe = tmp_path / "window"
+    subprocess.run([
+        "/usr/bin/clang", "-O2", "-Wall", "-Werror", "-fobjc-arc", "-fblocks",
+        "-framework", "AppKit", "-framework", "Security",
+        "tests/confirmation_window.m", "-o", probe,
+    ], check=True, timeout=30)
+    return probe

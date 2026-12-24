@@ -29,13 +29,13 @@ int main(int argc, char **argv) {
                 xpc_dictionary_get_int64(reply, "result") != 21) return 30 + variant;
         }
         if (request(server, "start", Sleep, Sleep, 0) != 21 ||
-            request(server, "start", Sleep, Sleep, 14401) != 21 ||
+            request(server, "start", Sleep, Sleep, MaxApprovalSeconds + 1) != 21 ||
             request(server, "start", Eco, Sleep, 60) != 21 ||
             request(server, "start", Sleep, 0, 60) != 21 ||
             request(server, "refresh", Sleep, Sleep, 60) != 22 ||
             request(server, "status", 0, 0, 0) != 0) return 40;
-        if (request(server, "start", Sleep, Sleep, 14400) != 0 ||
-            request(server, "refresh", Both, Both, 14400) != 22 ||
+        if (request(server, "start", Sleep, Sleep, MaxApprovalSeconds) != 0 ||
+            request(server, "refresh", Both, Both, MaxApprovalSeconds) != 22 ||
             request(server, "refresh", Sleep, Sleep, 60) != 0 ||
             request(server, "stop", 0, 0, 0) != 0) return 41;
         return 0;

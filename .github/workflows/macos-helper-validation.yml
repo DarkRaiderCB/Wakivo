@@ -2,7 +2,7 @@ name: macOS helper validation
 on:
   workflow_dispatch:
   push:
-    branches: [codex/macos-helper-validation, codex/gui-helper-setup, codex/session-dialog-032]
+    branches: [codex/macos-helper-validation, codex/gui-helper-setup, codex/session-dialog-032, codex/session-helper-033]
 permissions:
   contents: read
 jobs:

@@ -149,3 +149,45 @@ def test_cancel_then_retry_without_recovery_delay(monkeypatch):
     assert cancelled.stdout.closed and cancelled.stdin.closed and monitor.lease.child is None
     monitor.lease.update(policy, set(), controller)
     monitor.lease.close()
+
+
+@pytest.mark.parametrize("hours,remaining,expected", [
+    (1, None, 3600), (4, None, 14400), (8, None, 28800), (12, None, 43200),
+    (12, 90, 90), (8, 40000, 28800),
+])
+def test_configurable_approval(hours, remaining, expected, monkeypatch):
+    calls = []
+    def start(args, **kwargs):
+        calls.append(args)
+        return Child()
+    monkeypatch.setattr(power.subprocess, "Popen", start)
+    monkeypatch.setattr(power.select, "select", lambda streams, *a: (streams, [], []))
+    controller = SimpleNamespace(status=lambda: SimpleNamespace(
+        active=True, remaining=remaining, generation=1))
+    lease = power.Lease()
+    lease.update(Policy(approval_hours=hours), set(), controller)
+    assert not calls
+    lease.update(Policy(closed=True, approval_hours=hours), {"sleep"}, controller)
+    assert calls == [[power.CLIENT, "lease", "3", str(expected), "1"]]
+    lease.close()
+
+
+@pytest.mark.parametrize("invalid", [0, -1, 13, True, 4.5, "12"])
+def test_approval_requires_whole_hours(invalid):
+    with pytest.raises(ValueError, match="1 to 12"):
+        Policy(approval_hours=invalid)
+
+
+@pytest.mark.parametrize("code, expected", [(12, power.ClientStartFailed), (23, power.RecoveryPending)])
+def test_early_exit_is_not_reinterpreted_as_release_failure(monkeypatch, code, expected):
+    child = Child(b"")
+    child.wait = lambda timeout: code
+    monkeypatch.setattr(power.subprocess, "Popen", lambda *a, **kw: child)
+    monkeypatch.setattr(power.select, "select", lambda streams, *a: (streams, [], []))
+    lease = power.Lease()
+    with pytest.raises(expected) as caught:
+        lease.update(Policy(closed=True), {"sleep"}, ACTIVE)
+    if code == 12:
+        assert "exit 12" in str(caught.value)
+    assert lease.child is None and child.stdin.closed and child.stdout.closed
+    lease.close()

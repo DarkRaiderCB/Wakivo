@@ -161,7 +161,7 @@ static int handle(xpc_connection_t peer, xpc_object_t message, Reply done) {
         if (owner) return 22;
         uint64_t seconds = xpc_dictionary_get_uint64(message, "seconds");
         permitted = xpc_dictionary_get_uint64(message, "allowed");
-        if (!seconds || seconds > 14400 || !permitted || permitted > Both ||
+        if (!seconds || seconds > MaxApprovalSeconds || !permitted || permitted > Both ||
             (mode & ~permitted)) return 21;
         owner = peer;
         end = now() + seconds * NSEC_PER_SEC;

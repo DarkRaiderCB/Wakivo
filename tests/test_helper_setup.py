@@ -101,3 +101,91 @@ def test_confirmation_hidden_before_session_wait(tmp_path):
         "tests/confirm_session.m", "-o", probe,
     ], check=True, timeout=30)
     subprocess.run([probe], check=True, timeout=5)
+
+
+@pytest.mark.skipif(setup.sys.platform != "darwin", reason="requires macOS WindowServer")
+def test_confirmation_leaves_screen_during_live_session(tmp_path):
+    import select
+    import subprocess
+    import time
+
+    quartz = pytest.importorskip("Quartz")
+    from .gui_helpers import build_confirmation_probe
+    probe = build_confirmation_probe(tmp_path)
+    with subprocess.Popen([probe], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          bufsize=0) as child:
+        def visible():
+            windows = quartz.CGWindowListCopyWindowInfo(quartz.kCGWindowListOptionOnScreenOnly, 0)
+            assert windows
+            return any(w["kCGWindowOwnerPID"] == child.pid and w["kCGWindowBounds"]["Width"] > 100
+                       for w in windows)
+
+        def expect(line):
+            assert select.select([child.stdout], [], [], 5)[0]
+            assert child.stdout.readline() == line
+
+        try:
+            deadline = time.monotonic() + 6
+            while not visible():
+                assert child.poll() is None and time.monotonic() < deadline
+                time.sleep(0.03)
+            expect(b"ready\n")
+            deadline = time.monotonic() + 1
+            while visible() and time.monotonic() < deadline:
+                time.sleep(0.03)
+            for mode in (1, 2, 3):
+                time.sleep(0.25)
+                assert child.poll() is None and not visible()
+                child.stdin.write(f"{mode}\n".encode())
+                expect(b"ready\n")
+            child.stdin.close()
+            expect(b"native-release\n")
+            assert child.wait(timeout=5) == 0
+        finally:
+            if child.poll() is None:
+                child.kill()
+
+
+def test_old_helper_limit_is_detected(monkeypatch):
+    monkeypatch.setattr(setup.os.path, "lexists", lambda path: path == setup.BASE)
+    monkeypatch.setattr(setup, "trusted", lambda *args: True)
+    response = SimpleNamespace(returncode=0, stdout=b"")
+    monkeypatch.setattr(setup.subprocess, "run", lambda *args, **kw: response)
+    assert setup.status() == setup.READY
+    assert setup.status(required_hours=8) == setup.UPGRADE
+    response.stdout = b"43200\n"
+    assert setup.status(required_hours=12) == setup.READY
+
+
+@pytest.mark.parametrize("code,output,expected", [
+    (0, b"", setup.OUTDATED), (0, b"43200\n", setup.OUTDATED),
+    (0, b"43200 1\n", setup.OUTDATED), (0, b"43200 2\n", setup.READY),
+    (0, b"43200 3\n", setup.READY),
+    (0, b"unexpected", setup.UNKNOWN), (24, b"", setup.BUSY),
+    (23, b"", setup.PENDING), (20, b"", setup.UNKNOWN),
+])
+def test_helper_update_detection(monkeypatch, code, output, expected):
+    monkeypatch.setattr(setup.os.path, "lexists", lambda path: path == setup.BASE)
+    monkeypatch.setattr(setup, "trusted", lambda *args: True)
+    monkeypatch.setattr(setup.subprocess, "run",
+                        lambda *a, **kw: SimpleNamespace(returncode=code, stdout=output))
+    assert setup.status(check_update=True) == expected
+
+
+@pytest.mark.parametrize("state,answers,expected", [
+    (setup.OUTDATED, [0], []),
+    (setup.READY, [1, 0], []),
+    (setup.PENDING, [1, 0], []),
+    (setup.OUTDATED, [1, 0], []),
+    (setup.OUTDATED, [1, 1, 0], ["remove"]),
+    (setup.OUTDATED, [1, 1, 1, 0], ["remove", "install"]),
+])
+def test_guided_helper_update(monkeypatch, state, answers, expected):
+    actions = []
+    monkeypatch.setattr(helper, "choose", lambda *args: answers.pop(0))
+    monkeypatch.setattr(helper, "run", lambda operation, title: operation())
+    monkeypatch.setattr(setup, "status", lambda **kw: setup.ABSENT if actions else state)
+    monkeypatch.setattr(setup, "tools_available", lambda: True)
+    monkeypatch.setattr(setup, "apply", lambda action: actions.append(action) or setup.READY)
+    helper.offer_update(lambda: False)
+    assert actions == expected and not answers

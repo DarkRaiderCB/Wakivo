@@ -39,7 +39,7 @@ access and leaves the optional sleep and battery helper untouched.
 ● Awake, 1h 30m left
 ──────────────────────
 15m  ·  30m  ·  1h  ·  2h  ·  4h
-Keep awake until I stop
+Keep awake without a timer
 End session
 ──────────────────────
 ☑ Also keep the display on
@@ -59,8 +59,8 @@ end the session. Click outside to dismiss it. Settings, setup, locking and
 the full-screen timer open separately.
 
 Select **Also keep the display on** and start a session. Choose **Show
-full-screen countdown** for a timed session. If you choose **Keep awake until
-I stop**, use **Show full-screen stopwatch** to see elapsed time. Click anywhere
+full-screen countdown** for a timed session. If you choose **Keep awake without
+a timer**, use **Show full-screen stopwatch** to see elapsed time. Click anywhere
 or press **Esc** to return to your desktop. Closing the full-screen timer
 leaves the session running. It does not lock your Mac.
 
@@ -112,7 +112,13 @@ Command Line Tools. If missing, choose **Open Apple Installer…**, finish
 setup and retry. macOS asks for administrator authorization. Wait for
 **Installed and responding** before starting a protected session.
 
-Use **Check again** to refresh status. To upgrade, stop all sessions and
+When Wakivo starts, it checks the installed helper locally. If the helper is
+outdated, choose **Update Helper…** to review removal and installation, or
+**Later** to be reminded on the next launch. The **Helper out of date** button
+stays at the bottom of the cup menu until you update or remove the helper. Wakivo waits for sessions and
+pending helper recovery to finish. Each step requires administrator approval.
+
+Use **Check again** to refresh status. To upgrade manually, stop all sessions and
 wait for recovery, choose **Uninstall…**, then install again from your
 updated copy of Wakivo. Remove the helper before uninstalling the app.
 Cancel any unexpected administrator prompt.
@@ -125,9 +131,15 @@ administrator access. Installing the wheel or launcher alone leaves the helper u
 The optional helper changes system sleep and Low Power Mode. A separate
 native client asks for confirmation each time it requests a new session.
 Replacing a protected timer starts a new session and requires fresh approval.
-The approval covers the displayed settings for at most four hours. Longer
-timers and open-ended sessions still have this limit. Stop and start a new
-session if you need more time. Wakivo adds no sudoers rule.
+In **Session settings → Session length → Keep awake without a timer → Max time with helper**, choose 1 to 12
+whole hours (default 4). To use more than 4 hours with an older helper,
+uninstall and reinstall it after upgrading Wakivo. A protected session
+ends at the earlier of its timer or approval limit. Start a new session
+to approve more time. Battery and heat safeguards can end a session sooner.
+
+**Keep awake without a timer** has no Wakivo time limit when no helper features
+are enabled, even if the helper is installed. Ordinary sessions prevent idle
+sleep and cannot override sleep on lid closure. Wakivo adds no sudoers rule.
 
 The [validation notes](docs/macos-helper-validation.md) describe the
 administrator step, the trust assumptions and what remains untested.

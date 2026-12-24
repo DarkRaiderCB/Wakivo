@@ -1,9 +1,12 @@
 """Session policy and write-ahead restoration, independent of macOS APIs."""
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from tempfile import NamedTemporaryFile
 
+
+
+MAX_APPROVAL_HOURS = 12
 
 
 @dataclass(frozen=True)
@@ -19,8 +22,15 @@ class Policy:
     freeze: str = ""
     protect: str = ""
 
+    # A duration alone must not activate monitoring or request a helper.
+    approval_hours: int = field(default=4, compare=False)
+
     def __post_init__(self):
+        if type(self.approval_hours) is not int or not 1 <= self.approval_hours <= MAX_APPROVAL_HOURS:
+            raise ValueError(f"Choose an approval limit from 1 to {MAX_APPROVAL_HOURS} hours.")
         for key, value in vars(self).items():
+            if key == "approval_hours":
+                continue
             if key in ("eco_at", "stop_at"):
                 if type(value) is not int or not 0 <= value <= 100:
                     raise ValueError("Battery thresholds must be 0–100")

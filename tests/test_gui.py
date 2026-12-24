@@ -112,7 +112,7 @@ def test_menu_offers_only_the_two_modes(app) -> None:
     # The whole premise of the GUI is that it stays small. Anyone needing to
     # scope a hold to a process is served by the CLI.
     labels = [str(entry).splitlines()[0] for entry in app._build_menu()]
-    assert "Keep awake until I stop" in labels
+    assert "Keep awake without a timer" in labels
     assert any(label.startswith("Choose a timer") for label in labels)
     assert not any("pid" in label.lower() or "process" in label.lower() for label in labels)
 
@@ -227,7 +227,7 @@ def test_the_running_duration_is_marked(app) -> None:
     app._hold_for(60 * 60)()
     assert marks(app)["1 hour"]
     assert not marks(app)["2 hours"]
-    assert not marks(app)["Keep awake until I stop"]
+    assert not marks(app)["Keep awake without a timer"]
 
 
 def test_the_mark_moves_when_the_duration_changes(app) -> None:
@@ -242,7 +242,7 @@ def test_the_mark_moves_when_the_duration_changes(app) -> None:
 def test_an_open_ended_hold_marks_its_own_entry(app) -> None:
     app._hold_open_ended()
     current = marks(app)
-    assert current["Keep awake until I stop"]
+    assert current["Keep awake without a timer"]
     assert not any(current[label] for label, _ in DURATIONS)
 
 
@@ -558,12 +558,12 @@ def test_protected_settings_follow_helper_health(monkeypatch):
         controls = {}
         tabs = dialogs.settings_tabs(fields, controls, manager)
         assert tabs.numberOfTabViewItems() == 4
-        assert len(manager.rows) == 2
+        assert len(manager.rows) == 3
         for state in (None, setup.ABSENT, setup.READY, setup.BUSY, setup.PENDING, setup.UNKNOWN,
                       setup.READY, setup.ABSENT):
             manager.display(state)
             for key, field in controls.items():
-                needs_helper = key in ("closed", "eco_lid", "eco_at", "thermal")
+                needs_helper = key in ("approval_hours", "closed", "eco_lid", "eco_at", "thermal")
                 assert bool(field.isEnabled()) == (not needs_helper or state == setup.READY)
             if state == setup.READY:
                 controls["closed"].setState_(1)
@@ -663,7 +663,212 @@ def test_timer_label_preserves_seconds_and_protected_limit(app):
     app.default = 90
     assert app._timer_label() == "Keep awake for 1m 30s"
     app._hold_open_ended()
-    assert app._open_label() == "Keep awake until I stop"
+    assert app._open_label() == "Keep awake without a timer"
     app.policy = Policy(thermal=True)
     assert "4h" in app._open_label() and "4h" in app._status_text()
     app._stop()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS menu and confirmation client")
+def test_panel_timer_survives_native_session_and_expires_on_schedule(app, monkeypatch, tmp_path):
+    import threading
+    import time
+    from .gui_helpers import build_confirmation_probe
+    from wakivo.gui import panel, power, recovery
+    from wakivo.gui.policy import Policy, Reading
+    from wakivo.native import setup
+
+    monkeypatch.setattr(power, "CLIENT", str(build_confirmation_probe(tmp_path)))
+    monkeypatch.setattr(setup, "status", lambda: setup.READY)
+    monkeypatch.setattr(recovery, "JOURNAL", tmp_path / "journal")
+    monkeypatch.setattr(recovery.mac, "sample", lambda p: Reading(False, 90, 0))
+    monkeypatch.setattr(recovery.mac, "setting", lambda key: 1)
+    monkeypatch.setattr(recovery.mac, "targets", lambda *args: {})
+    monkeypatch.setattr("wakivo.gui.app.REFRESH_SECONDS", 0.05)
+    app.policy = Policy(closed=True)
+    panel.A.NSApplication.sharedApplication()
+    menu = app._panel = panel.WakivoPanel.alloc().init().configure(app)
+    release_times = []
+    backend = app._controller._backend
+    release = backend.release
+
+    def record_release():
+        release_times.append(time.monotonic())
+        release()
+
+    monkeypatch.setattr(backend, "release", record_release)
+    monitor = recovery.Monitor(app)
+    workers = [threading.Thread(target=fn, daemon=True) for fn in (monitor.run, app._tick)]
+    for worker in workers:
+        worker.start()
+    try:
+        menu.presets[900].performClick_(None)
+        assert wait_until(lambda: app.power_ready and "left" in menu.status.stringValue())
+        first = monitor.lease.child
+        assert first.poll() is None and app._choice == 900
+        menu.custom.setStringValue_("6s")
+        menu.custom_start.performClick_(None)
+        started = app._controller.status().started_at
+        assert wait_until(lambda: first.poll() == 0 and app.power_ready and app._choice == 6)
+        second = monitor.lease.child
+        assert second is not first and second.poll() is None
+        assert wait_until(lambda: "2s left" in menu.status.stringValue(), timeout=6)
+        assert app._controller._backend.held and second.poll() is None
+        assert wait_until(lambda: "Idle" in menu.status.stringValue() and second.poll() == 0)
+        assert len(release_times) == 2 and release_times[-1] - started >= 6
+        assert not app._controller._backend.held and app._choice is None
+        assert not app._warning and not app._error
+        assert all(t is threading.main_thread() for t in app._icon.update_threads)
+        assert all(worker.is_alive() for worker in workers)
+    finally:
+        app._stopping.set()
+        app.changed.set()
+        for worker in workers:
+            worker.join(timeout=5)
+            assert not worker.is_alive()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS menu")
+def test_rapid_panel_replacements_keep_latest_timer(app):
+    import threading
+    from wakivo.gui import panel
+
+    panel.A.NSApplication.sharedApplication()
+    menu = app._panel = panel.WakivoPanel.alloc().init().configure(app)
+    for _ in range(10):
+        menu.indefinite.performClick_(None)
+        assert app._controller.status().remaining is None and app._is_active()
+        for seconds, button in menu.presets.items():
+            button.performClick_(None)
+            assert app._choice == seconds and app._controller._backend.held
+    assert wait_until(lambda: "4h left" in menu.status.stringValue())
+    menu.end.performClick_(None)
+    assert wait_until(lambda: "Idle" in menu.status.stringValue())
+    assert not app._controller._backend.held
+    assert all(t is threading.main_thread() for t in app._icon.update_threads)
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper")
+def test_approval_limit_only_applies_to_protected_sessions(app, monkeypatch):
+    from wakivo.gui.policy import Policy
+    from wakivo.native import setup
+    app.policy = Policy(approval_hours=8)
+    monkeypatch.setattr(setup, "status", lambda **kw: pytest.fail("ordinary session queried helper"))
+    app._hold_open_ended()
+    assert app._controller._trigger._timeout is None and "until" in app._status_text()
+    app._stop()
+    app.policy = Policy(thermal=True, approval_hours=8)
+    monkeypatch.setattr(setup, "status", lambda required_hours: setup.UPGRADE)
+    app._hold_open_ended()
+    assert not app._is_active() and "Reinstall" in app._status_text()
+    monkeypatch.setattr(setup, "status", lambda required_hours: setup.READY)
+    app._hold_open_ended()
+    assert app._controller._trigger._timeout == 28800
+    assert "8h" in app._open_label() and "8h" in app._status_text()
+    app._hold_for(40000)()
+    assert 28790 < app._controller.status().remaining <= 28800
+    app._hold_for(60)()
+    assert 50 < app._controller.status().remaining <= 60
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS settings")
+def test_approval_picker_round_trip(monkeypatch):
+    from wakivo.gui import dialogs
+    from wakivo.gui.policy import Policy
+    from wakivo.native import setup
+    dialogs.NSApplication.sharedApplication()
+    class TestApprovalPickerAction(dialogs.WakivoHelperAction):
+        @dialogs.objc.python_method
+        def present(self, alert):
+            self.display(setup.READY)
+            picker = self.controls["approval_hours"]
+            assert picker.numberOfItems() == 12 and picker.titleOfSelectedItem() == "4 hours"
+            picker.selectItemAtIndex_(11)
+            return dialogs.NSAlertFirstButtonReturn
+
+    monkeypatch.setattr(dialogs, "WakivoHelperAction", TestApprovalPickerAction)
+    monkeypatch.setattr(setup, "status", lambda **kw: setup.READY)
+    assert dialogs.preferences(3600, Policy(), lambda: None)[1].approval_hours == 12
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper update prompt")
+def test_startup_helper_reminder_waits_for_idle_and_runs_on_main_thread(app, monkeypatch):
+    import threading
+    from wakivo.gui import helper
+    from wakivo.native import setup
+    from AppKit import NSApplication
+    NSApplication.sharedApplication()
+    states = iter([setup.PENDING, setup.BUSY, setup.OUTDATED])
+    prompts = []
+    monkeypatch.setattr(setup, "status", lambda check_update: next(states))
+    monkeypatch.setattr(helper, "offer_update", lambda active: prompts.append(
+        (threading.current_thread(), app._managing, active())))
+    app._check_helper_update = True
+    app._hold_open_ended()
+    app._check_installed_helper()
+    app._stop()
+    for _ in range(2):
+        app._check_installed_helper()
+        assert app._check_helper_update and not prompts
+    worker = threading.Thread(target=app._check_installed_helper)
+    worker.start()
+    worker.join(timeout=3)
+    assert wait_until(lambda: bool(prompts))
+    assert prompts == [(threading.main_thread(), True, False)]
+    assert not app._check_helper_update and not app._managing
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper footer")
+def test_helper_notice_survives_later_and_clears_after_upgrade(app, monkeypatch):
+    from wakivo.gui import helper, panel
+    from wakivo.native import setup
+    from wakivo.gui.policy import Policy
+    panel.A.NSApplication.sharedApplication()
+    app.policy = Policy(thermal=True, approval_hours=12)
+    menu = app._panel = panel.WakivoPanel.alloc().init().configure(app)
+    assert "without a timer" in menu.indefinite.title() and "12h" in menu.indefinite.title()
+    assert menu.indefinite.fittingSize().width <= menu.indefinite.frame().size.width
+    assert menu.update.isHidden()
+    state = setup.OUTDATED
+    prompts = []
+    monkeypatch.setattr(setup, "status", lambda check_update: state)
+    monkeypatch.setattr(helper, "offer_update", lambda active: prompts.append(active()))
+    monkeypatch.setattr(app, "_refresh_helper_notice", lambda: app._check_installed_helper(False))
+    app._check_installed_helper()
+    assert prompts == [False] and not menu.update.isHidden()
+    assert "Helper out of date" in menu.update.title()
+    assert menu.update.fittingSize().width <= menu.update.frame().size.width
+    menu.custom.setStringValue_("invalid")
+    menu.start_custom()
+    assert not menu.note.isHidden() and not menu.update.isHidden()
+    app.warn("Check settings")
+    assert not menu.note.isHidden() and menu.note.frame().origin.y >= 40
+    for state in (setup.OUTDATED, setup.UNKNOWN, setup.PENDING, setup.BUSY):
+        app._refresh_helper_notice()
+        assert prompts == [False] and not menu.update.isHidden()
+    state = setup.OUTDATED
+    menu.update.performClick_(None)
+    assert prompts == [False, False]
+    app.policy = Policy()
+    app._hold_open_ended()
+    assert not menu.update.isEnabled() and not menu.update.isHidden()
+    app._stop()
+    for state in (setup.READY, setup.OUTDATED, setup.ABSENT):
+        app._refresh_helper_notice()
+        assert bool(menu.update.isHidden()) == (state != setup.OUTDATED)
+    assert prompts == [False, False]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS helper reminders")
+def test_no_update_prompt_or_footer_without_installed_helper(app, monkeypatch, tmp_path):
+    from wakivo.gui import helper, panel
+    from wakivo.native import setup
+
+    monkeypatch.setattr(setup, "BASE", tmp_path / "missing-helper")
+    monkeypatch.setattr(setup, "JOB", tmp_path / "missing-job.plist")
+    monkeypatch.setattr(helper, "offer_update", lambda active: pytest.fail("unexpected prompt"))
+    panel.A.NSApplication.sharedApplication()
+    menu = app._panel = panel.WakivoPanel.alloc().init().configure(app)
+    for startup in (True, False):
+        app._check_installed_helper(prompt=startup)
+        assert not app._helper_outdated and menu.update.isHidden()
